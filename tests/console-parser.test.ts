@@ -1,0 +1,214 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import { parseConsoleLine } from '../backend/src/services/console-parser.js';
+import { setDataDir } from '../backend/src/config.js';
+import { updateStore } from '../backend/src/db/store.js';
+import { getServer, startServer } from '../backend/src/services/server-manager.js';
+
+test('parseConsoleLine: Paper and Vanilla/Fabric/Forge join & left + Geyser prefixes', () => {
+  // Paper format
+  assert.equal(parseConsoleLine('[12:34:56 INFO]: Steve joined the game', { port: 25565 }).playerJoined, 'Steve');
+  assert.equal(parseConsoleLine('[12:35:00 INFO]: Steve left the game', { port: 25565 }).playerLeft, 'Steve');
+
+  // Vanilla / Fabric format
+  assert.equal(
+    parseConsoleLine('[12:34:56] [Server thread/INFO]: Alex joined the game', { port: 25565 }).playerJoined,
+    'Alex'
+  );
+  assert.equal(
+    parseConsoleLine('[12:35:00] [Server thread/INFO] [minecraft/PlayerList]: Alex left the game', { port: 25565 })
+      .playerLeft,
+    'Alex'
+  );
+
+  // Geyser / Floodgate Bedrock usernames (. and *)
+  assert.equal(
+    parseConsoleLine('[12:36:00 INFO]: .BedrockPlayer joined the game', { port: 25565 }).playerJoined,
+    '.BedrockPlayer'
+  );
+  assert.equal(
+    parseConsoleLine('[12:36:10] [Server thread/INFO]: *FloodgateUser left the game', { port: 25565 }).playerLeft,
+    '*FloodgateUser'
+  );
+});
+
+test('parseConsoleLine: ignores spoofed join/left from chat and say commands', () => {
+  const spoofLines = [
+    '[12:34:56 INFO]: [Server] hello: Eve joined the game',
+    '[12:34:56 INFO]: <Alice> Eve joined the game',
+    '[12:34:56 INFO]: [Not Secure] <Alice> Eve left the game',
+    '[12:34:56] [Server thread/INFO]: [Server] Eve joined the game',
+    '[12:34:56] [Server thread/INFO]: <Bob> FakeUser left the game',
+    'Eve joined the game',
+  ];
+  for (const line of spoofLines) {
+    const res = parseConsoleLine(line, { port: 25565 });
+    assert.equal(res.playerJoined, undefined, `Should ignore spoofed join: ${line}`);
+    assert.equal(res.playerLeft, undefined, `Should ignore spoofed left: ${line}`);
+  }
+});
+
+test('parseConsoleLine: parses `list` output accurately (with players and empty)', () => {
+  const res1 = parseConsoleLine(
+    '[12:34:56 INFO]: There are 2 of a max of 20 players online: Steve, .BedrockUser',
+    { port: 25565 }
+  );
+  assert.deepEqual(res1.playerList, { online: 2, max: 20, players: ['Steve', '.BedrockUser'] });
+
+  const res2 = parseConsoleLine(
+    '[12:34:56] [Server thread/INFO]: There are 0 of a max of 50 players online:',
+    { port: 25565 }
+  );
+  assert.deepEqual(res2.playerList, { online: 0, max: 50, players: [] });
+});
+
+test('parseConsoleLine: TPS with dot, Vietnamese comma, and Purpur 5s/1m/5m/15m format', () => {
+  // Paper dot
+  assert.equal(
+    parseConsoleLine('[12:00:00 INFO]: TPS from last 1m, 5m, 15m: *20.0, *20.0, *20.0', { port: 25565 }).tps,
+    20
+  );
+  assert.equal(
+    parseConsoleLine('[12:00:00 INFO]: TPS from last 1m, 5m, 15m: 19.5, 19.8, 20.0', { port: 25565 }).tps,
+    19.5
+  );
+
+  // Paper Vietnamese decimal comma
+  assert.equal(
+    parseConsoleLine('[12:00:00 INFO]: TPS from last 1m, 5m, 15m: 20,0, 20,0, 20,0', { port: 25565 }).tps,
+    20
+  );
+  assert.equal(
+    parseConsoleLine('[12:00:00 INFO]: TPS from last 1m, 5m, 15m: 19,5, 19,8, 20,0', { port: 25565 }).tps,
+    19.5
+  );
+
+  // Purpur 5s, 1m, 5m, 15m (extracts 1m value = 2nd number)
+  assert.equal(
+    parseConsoleLine('[12:00:00 INFO]: TPS from last 5s, 1m, 5m, 15m: 20.0, 19.4, 19.8, 20.0', { port: 25565 }).tps,
+    19.4
+  );
+  assert.equal(
+    parseConsoleLine('[12:00:00 INFO]: TPS from last 5s, 1m, 5m, 15m: 20,0, 18,7, 19,2, 19,9', { port: 25565 }).tps,
+    18.7
+  );
+});
+
+test('parseConsoleLine: recognizes FAILED TO BIND, OutOfMemoryError, UnsupportedClassVersionError, EULA', () => {
+  const bind = parseConsoleLine('[12:00:00 WARN]: **** FAILED TO BIND TO PORT!', { port: 25565 });
+  assert.equal(bind.fatalError?.code, 'PORT_IN_USE');
+  assert.ok(bind.fatalError?.message.includes('25565'));
+
+  const bind2 = parseConsoleLine('java.net.BindException: Address already in use: bind', { port: 25570 });
+  assert.equal(bind2.fatalError?.code, 'PORT_IN_USE');
+  assert.ok(bind2.fatalError?.message.includes('25570'));
+
+  const oom = parseConsoleLine('Exception in thread "Server thread" java.lang.OutOfMemoryError: Java heap space', {
+    port: 25565,
+  });
+  assert.equal(oom.fatalError?.code, 'OUT_OF_MEMORY');
+  assert.ok(oom.fatalError?.message.includes('hết RAM'));
+
+  const javaVer = parseConsoleLine(
+    'java.lang.UnsupportedClassVersionError: net/minecraft/bundler/Main has been compiled by a more recent version of the Java Runtime (class file version 65.0), this version of the Java Runtime only recognizes class file versions up to 61.0',
+    { port: 25565 }
+  );
+  assert.equal(javaVer.fatalError?.code, 'UNSUPPORTED_JAVA');
+  assert.equal(javaVer.fatalError?.suggestJavaMajor, 21);
+
+  const eula = parseConsoleLine('[12:00:00 WARN]: Failed to load eula.txt', { port: 25565 });
+  assert.equal(eula.fatalError?.code, 'EULA_REQUIRED');
+});
+
+test('parseConsoleLine: recognizes plugin load/enable errors and Fabric/Forge missing mods', () => {
+  const p1 = parseConsoleLine("[12:00:01 ERROR]: Could not load 'plugins/BrokenPlugin.jar' in folder 'plugins'", {
+    port: 25565,
+  });
+  assert.equal(p1.pluginError?.plugin, 'BrokenPlugin.jar');
+
+  const p2 = parseConsoleLine('[12:00:02 ERROR]: Error occurred while enabling BadShop v1.2.3 (Is it up to date?)', {
+    port: 25565,
+  });
+  assert.equal(p2.pluginError?.plugin, 'BadShop');
+
+  // Fabric incompatible mods
+  const fabStart = parseConsoleLine('[12:00:00] [main/ERROR]: Incompatible mods found!', { port: 25565 });
+  assert.equal(fabStart.modDependencyStart, true);
+  assert.equal(fabStart.fatalError?.code, 'MOD_DEPENDENCY');
+  const fabDep = parseConsoleLine('	- Install fabric-api, version 0.100.0 or later.', {
+    port: 25565,
+    capturingModIssue: true,
+  });
+  assert.ok(fabDep.modDependencyLine?.includes('fabric-api'));
+
+  // Forge missing mandatory dependency
+  const forgeStart = parseConsoleLine('[12:00:00] [main/ERROR]: Missing or unsupported mandatory dependencies:', {
+    port: 25565,
+  });
+  assert.equal(forgeStart.modDependencyStart, true);
+  const forgeDep = parseConsoleLine(
+    "	Mod ID: 'geckolib', Requested by: 'alexsmobs', Expected range: '[4.0,)', Actual version: '[MISSING]'",
+    { port: 25565, capturingModIssue: true }
+  );
+  assert.equal(forgeDep.modDependencyLine, 'geckolib');
+});
+
+test('startServer integration: rejects with clear Vietnamese error when port is occupied', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mcpanel-port-busy-'));
+  setDataDir(tmpDir);
+
+  // Occupy a free port with a dummy TCP server
+  const blocker = net.createServer();
+  await new Promise<void>((resolve) => blocker.listen(0, '0.0.0.0', () => resolve()));
+  const busyPort = (blocker.address() as net.AddressInfo).port;
+
+  try {
+    const srvId = 'busy-port-srv';
+    const srvDir = path.join(tmpDir, 'servers', srvId);
+    fs.mkdirSync(srvDir, { recursive: true });
+    fs.writeFileSync(path.join(srvDir, 'paper.jar'), 'dummy', 'utf8');
+    fs.writeFileSync(path.join(srvDir, 'eula.txt'), 'eula=true\n', 'utf8');
+
+    updateStore((st) => {
+      st.servers.push({
+        id: srvId,
+        name: 'Busy Port Paper',
+        kind: 'local',
+        type: 'paper',
+        mcVersion: '1.21.4',
+        loaderVersion: null,
+        jarFile: 'paper.jar',
+        minRamMb: 512,
+        maxRamMb: 1024,
+        port: busyPort,
+        javaPath: null,
+        jvmArgs: '',
+        autoRestart: false,
+        eulaAccepted: true,
+        rootDir: null,
+        importedNeedsBackupPrompt: false,
+        createdAt: new Date().toISOString(),
+      });
+    });
+
+    await assert.rejects(
+      () => startServer(srvId),
+      (err: Error & { code?: string }) => {
+        assert.equal(err.code, 'PORT_IN_USE');
+        assert.ok(err.message.includes(`Cổng ${busyPort} đang bị chương trình khác dùng`));
+        return true;
+      }
+    );
+
+    const summary = getServer(srvId);
+    assert.equal(summary?.status, 'error');
+    assert.ok(summary?.lastError?.includes(String(busyPort)));
+  } finally {
+    await new Promise<void>((resolve) => blocker.close(() => resolve()));
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

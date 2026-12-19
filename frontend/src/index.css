@@ -1,0 +1,170 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html,
+  body {
+    @apply bg-slate-950 text-slate-100;
+  }
+
+  body {
+    font-family: theme('fontFamily.sans');
+    font-feature-settings: 'cv11', 'ss01', 'ss03';
+    -webkit-font-smoothing: antialiased;
+    /* Ánh sáng xanh rất nhẹ ở góc trên để nền không bị "phẳng" */
+    background-image:
+      radial-gradient(1200px 600px at 15% -10%, rgb(85 181 42 / 0.07), transparent 60%),
+      radial-gradient(900px 500px at 110% 10%, rgb(56 189 248 / 0.04), transparent 60%);
+    background-attachment: fixed;
+    /* App desktop: không cho bôi đen chữ giao diện khi click */
+    user-select: none;
+  }
+
+  /* Vẫn cho bôi đen/copy ở ô nhập, console, đường dẫn, mã */
+  input,
+  textarea,
+  [contenteditable],
+  pre,
+  code,
+  .font-mono,
+  .select-text {
+    user-select: text;
+  }
+
+  code,
+  pre,
+  kbd {
+    font-family: theme('fontFamily.mono');
+    font-feature-settings: normal;
+  }
+
+  button,
+  a,
+  input,
+  select,
+  textarea {
+    transition-property: color, background-color, border-color, box-shadow, transform, opacity;
+    transition-duration: 150ms;
+    transition-timing-function: ease-out;
+  }
+
+  button:not(:disabled):active {
+    transform: scale(0.97);
+  }
+
+  button:disabled {
+    cursor: not-allowed;
+  }
+
+  :focus-visible {
+    outline: 2px solid theme('colors.emerald.400');
+    outline-offset: 2px;
+  }
+
+  input:focus,
+  select:focus,
+  textarea:focus {
+    outline: none;
+    border-color: theme('colors.emerald.500') !important;
+    box-shadow: 0 0 0 3px rgb(85 181 42 / 0.18);
+  }
+
+  ::selection {
+    background: rgb(114 208 67 / 0.3);
+    color: theme('colors.emerald.100');
+  }
+}
+
+@layer components {
+  /* Logo khối cỏ kiểu pixel */
+  .grass-block {
+    position: relative;
+    border-radius: 7px;
+    overflow: hidden;
+    background:
+      linear-gradient(180deg, #72d043 0 34%, #55b52a 34% 42%, transparent 42%),
+      repeating-linear-gradient(90deg, #8a5f3c 0 25%, #7a5233 25% 50%);
+    box-shadow:
+      inset 0 -3px 0 rgb(0 0 0 / 0.25),
+      inset 0 1px 0 rgb(255 255 255 / 0.25),
+      0 6px 16px -6px rgb(85 181 42 / 0.55);
+  }
+
+  .grass-block::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(
+        90deg,
+        transparent 0 12%,
+        #55b52a 12% 25%,
+        transparent 25% 62%,
+        #55b52a 62% 75%,
+        transparent 75%
+      )
+      0 42% / 100% 10% no-repeat;
+  }
+
+  .surface {
+    @apply rounded-2xl border border-white/[0.06] bg-slate-900/70 shadow-card;
+  }
+
+  .tabular {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* Nút tăng/giảm của ô nhập số: thay nút xám mặc định của Windows bằng
+   cặp mũi tên mảnh hợp nền tối. Bấm nửa trên = tăng, nửa dưới = giảm. */
+input[type='number']::-webkit-inner-spin-button,
+input[type='number']::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  appearance: none;
+  margin: 0;
+}
+
+input[type='number']::-webkit-inner-spin-button {
+  width: 18px;
+  height: 26px;
+  margin-left: 6px;
+  cursor: pointer;
+  border-radius: 6px;
+  opacity: 0.55;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='18' height='26' viewBox='0 0 18 26' fill='none' stroke='%2394a3b8' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5.5 10.5 9 7l3.5 3.5'/%3E%3Cpath d='M5.5 15.5 9 19l3.5-3.5'/%3E%3C/svg%3E")
+    center / 18px 26px no-repeat;
+  transition: opacity 150ms ease-out, background-color 150ms ease-out;
+}
+
+input[type='number']:hover::-webkit-inner-spin-button,
+input[type='number']:focus::-webkit-inner-spin-button {
+  opacity: 1;
+  background-color: rgb(255 255 255 / 0.06);
+}
+
+input[type='number']:disabled::-webkit-inner-spin-button {
+  display: none;
+}
+
+/* Thanh cuộn tối, mảnh */
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #2a312d;
+  border: 3px solid transparent;
+  background-clip: content-box;
+  border-radius: 999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #3d4641;
+  border: 3px solid transparent;
+  background-clip: content-box;
+}

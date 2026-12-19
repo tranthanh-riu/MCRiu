@@ -1,0 +1,792 @@
+import { lazy, Suspense, useEffect, useState } from 'react';
+import {
+  Activity,
+  AlertTriangle,
+  ArrowLeft,
+  Cpu,
+  HardDrive,
+  Play,
+  RotateCw,
+  Save,
+  Skull,
+  Square,
+  Trash2,
+  Users,
+} from 'lucide-react';
+import { ApiError, ipc, onServerEvent } from '../api/client';
+import type { ConsoleLine, JavaInstallation, PluginRuntimeError, RamMode, ServerMetrics, ServerStatus, ServerSummary, WsEvent } from '../types';
+import { StatusBadge } from '../components/StatusBadge';
+import { ConsoleView } from '../components/ConsoleView';
+import { EulaModal } from '../components/EulaModal';
+import { JoinInfoCard } from '../components/JoinInfoCard';
+import { PlayersManager } from '../components/PlayersManager';
+import { PropertiesEditor } from '../components/PropertiesEditor';
+import { useI18n } from '../i18n';
+
+const AddonsManager = lazy(() =>
+  import('../components/AddonsManager').then((m) => ({ default: m.AddonsManager }))
+);
+const WorldsBackupManager = lazy(() =>
+  import('../components/WorldsBackupManager').then((m) => ({ default: m.WorldsBackupManager }))
+);
+const FileManager = lazy(() =>
+  import('../components/FileManager').then((m) => ({ default: m.FileManager }))
+);
+
+interface ServerDetailPageProps {
+  serverId: string;
+  onBack: () => void;
+  onDeleted: () => void;
+  onOpenJavaManager: (requiredMajor?: number) => void;
+}
+
+export function ServerDetailPage({ serverId, onBack, onDeleted, onOpenJavaManager }: ServerDetailPageProps) {
+  const { t, tr } = useI18n();
+  const [server, setServer] = useState<ServerSummary | null>(null);
+  const [status, setStatus] = useState<ServerStatus>('stopped');
+  const [metrics, setMetrics] = useState<ServerMetrics>({
+    cpuPercent: 0,
+    memoryMb: 0,
+    maxMemoryMb: 2048,
+    onlinePlayers: 0,
+    maxPlayers: 20,
+    players: [],
+    tps: null,
+    uptimeSeconds: 0,
+  });
+  const [logs, setLogs] = useState<ConsoleLine[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [crashAlert, setCrashAlert] = useState<{
+    message: string;
+    willAutoRestart: boolean;
+    suggestJavaMajor?: number;
+  } | null>(null);
+  const [pluginErrors, setPluginErrors] = useState<PluginRuntimeError[]>([]);
+  const [showEula, setShowEula] = useState(false);
+  const [showBackupPrompt, setShowBackupPrompt] = useState(false);
+  const [showDeleteModal, setShowDeleteModal] = useState(false);
+  const [deleteFilesChecked, setDeleteFilesChecked] = useState(false);
+  const [actionBusy, setActionBusy] = useState(false);
+  const [activeTab, setActiveTab] = useState<'console' | 'addons' | 'worlds' | 'players' | 'properties' | 'files' | 'settings'>('console');
+
+  // Edit settings state
+  const [editName, setEditName] = useState('');
+  const [editMinRam, setEditMinRam] = useState(1024);
+  const [editMaxRam, setEditMaxRam] = useState(2048);
+  const [editRamMode, setEditRamMode] = useState<RamMode>('balanced');
+  const [ramRec, setRamRec] = useState<{
+    totalRamMb: number;
+    freeRamMb: number;
+    reason: string;
+    warningLevel: 'none' | 'warn' | 'danger';
+    warningMessage: string | null;
+  } | null>(null);
+  const [editPort, setEditPort] = useState(25565);
+  const [editJvmArgs, setEditJvmArgs] = useState('');
+  const [editJavaPath, setEditJavaPath] = useState<string>('');
+  const [javaInstallations, setJavaInstallations] = useState<JavaInstallation[]>([]);
+  const [editAutoRestart, setEditAutoRestart] = useState(false);
+  const [saveMessage, setSaveMessage] = useState<string | null>(null);
+
+  const loadServer = async () => {
+    try {
+      const data = await ipc<{ server: ServerSummary }>('servers:get', serverId);
+      setServer(data.server);
+      setStatus(data.server.status);
+      setMetrics(data.server.metrics);
+      setEditName(data.server.name);
+      setEditMinRam(data.server.minRamMb);
+      setEditMaxRam(data.server.maxRamMb);
+      setEditRamMode(data.server.ramMode || 'balanced');
+      setEditPort(data.server.port);
+      setEditJvmArgs(data.server.jvmArgs);
+      setEditJavaPath(data.server.javaPath || '');
+      setEditAutoRestart(data.server.autoRestart);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  useEffect(() => {
+    loadServer();
+    ipc<{ installations: JavaInstallation[] }>('java:list')
+      .then((res) => setJavaInstallations(res.installations))
+      .catch(() => {});
+    ipc<WsEvent>('servers:snapshot', serverId)
+      .then((snap) => {
+        if (snap.type === 'init') {
+          setStatus(snap.status);
+          setLogs(snap.logs.slice(-1000));
+          setMetrics(snap.metrics);
+          if (snap.pluginErrors) setPluginErrors(snap.pluginErrors);
+        }
+      })
+      .catch(() => {});
+  }, [serverId]);
+
+  useEffect(() => {
+    return onServerEvent(({ serverId: evServerId, event }) => {
+      if (evServerId !== serverId) return;
+      if (event.type === 'init') {
+        setStatus(event.status);
+        setLogs(event.logs.slice(-1000));
+        setMetrics(event.metrics);
+        if (event.pluginErrors) setPluginErrors(event.pluginErrors);
+      } else if (event.type === 'log') {
+        setLogs((prev) => [...prev.slice(-999), event.line]);
+      } else if (event.type === 'status') {
+        setStatus(event.status);
+        if (event.status === 'running' || event.status === 'starting') {
+          setCrashAlert(null);
+        }
+        setServer((prev) =>
+          prev
+            ? {
+                ...prev,
+                status: event.status,
+                installMessage: event.installMessage,
+                installProgress: event.installProgress,
+                lastError: event.lastError,
+              }
+            : prev
+        );
+      } else if (event.type === 'metrics') {
+        setMetrics(event.metrics);
+      } else if (event.type === 'crash') {
+        setCrashAlert({
+          message: event.message,
+          willAutoRestart: event.willAutoRestart,
+          suggestJavaMajor: event.suggestJavaMajor,
+        });
+      } else if (event.type === 'eula_required') {
+        setShowEula(true);
+      } else if (event.type === 'plugin_error') {
+        setPluginErrors(event.pluginErrors);
+      }
+    });
+  }, [serverId]);
+
+  const runAction = async (action: 'start' | 'stop' | 'restart' | 'kill', skipBackupCheck = false) => {
+    if (action === 'start' && !skipBackupCheck && server?.importedNeedsBackupPrompt) {
+      setShowBackupPrompt(true);
+      return;
+    }
+    setActionBusy(true);
+    setError(null);
+    try {
+      await ipc(`servers:${action}`, serverId);
+    } catch (err) {
+      if (err instanceof ApiError && err.code === 'EULA_REQUIRED') {
+        setShowEula(true);
+      } else if (err instanceof ApiError && err.code === 'JAVA_MISSING') {
+        setError(err.message);
+        onOpenJavaManager(err.requiredJava);
+      } else {
+        setError(err instanceof Error ? err.message : String(err));
+      }
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const handleConfirmFirstRunBackup = async (doBackup: boolean) => {
+    setShowBackupPrompt(false);
+    setActionBusy(true);
+    setError(null);
+    try {
+      if (doBackup) {
+        await ipc('backups:create', serverId);
+      }
+      await ipc('servers:clearBackupPrompt', serverId);
+      setServer((prev) => (prev ? { ...prev, importedNeedsBackupPrompt: false } : prev));
+      await runAction('start', true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+      setActionBusy(false);
+    }
+  };
+
+  const handleAcceptEula = async () => {
+    setActionBusy(true);
+    setError(null);
+    try {
+      await ipc('servers:eula', serverId);
+      setShowEula(false);
+      await ipc('servers:start', serverId);
+    } catch (err) {
+      if (err instanceof ApiError && err.code === 'JAVA_MISSING') {
+        setShowEula(false);
+        setError(err.message);
+        onOpenJavaManager(err.requiredJava);
+      } else {
+        setError(err instanceof Error ? err.message : String(err));
+      }
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const handleSendCommand = (cmd: string) => {
+    ipc('servers:command', serverId, cmd).catch((err) => setError(err instanceof Error ? err.message : String(err)));
+  };
+
+  useEffect(() => {
+    if (activeTab !== 'settings' || !server) return;
+    ipc<{
+      totalRamMb: number;
+      freeRamMb: number;
+      reason: string;
+      warningLevel: 'none' | 'warn' | 'danger';
+      warningMessage: string | null;
+    }>('system:ramRecommendation', {
+      serverType: server.type,
+      selectedMaxRamMb: Number(editMaxRam),
+      serverId: server.id,
+    })
+      .then((res) => setRamRec(res))
+      .catch(() => {});
+  }, [activeTab, server?.id, server?.type, editMaxRam]);
+
+  const handleSaveSettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setSaveMessage(null);
+    try {
+      const res = await ipc<{ server: ServerSummary }>('servers:update', serverId, {
+        name: editName,
+        minRamMb: Number(editMinRam),
+        maxRamMb: Number(editMaxRam),
+        ramMode: editRamMode,
+        port: Number(editPort),
+        javaPath: editJavaPath.trim() ? editJavaPath.trim() : null,
+        jvmArgs: editJvmArgs,
+        autoRestart: editAutoRestart,
+      });
+      setServer(res.server);
+      setSaveMessage(t('server.savedMsg'));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleDelete = async () => {
+    if (!server) return;
+    if (server.rootDir) {
+      setDeleteFilesChecked(false);
+      setShowDeleteModal(true);
+      return;
+    }
+    const confirmed = window.confirm(t('server.deleteConfirm', { name: server.name }));
+    if (!confirmed) return;
+    try {
+      await ipc('servers:delete', serverId, false);
+      onDeleted();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleConfirmInPlaceDelete = async () => {
+    if (!server) return;
+    if (deleteFilesChecked) {
+      const doubleCheck = window.confirm(t('server.deleteConfirm2', { dir: server.rootDir || '' }));
+      if (!doubleCheck) return;
+    }
+    try {
+      await ipc('servers:delete', serverId, deleteFilesChecked);
+      setShowDeleteModal(false);
+      onDeleted();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  if (!server) {
+    return (
+      <div className="py-12 text-center text-sm text-slate-400">
+        {error ? <span className="text-rose-400">{error}</span> : t('server.loading')}
+      </div>
+    );
+  }
+
+  const isActive = status === 'running' || status === 'starting' || status === 'stopping';
+  const isRemote = Boolean(server.kind && server.kind !== 'local');
+  const caps = server.capabilities || {
+    console: 'stream',
+    command: true,
+    power: 'full',
+    files: true,
+    metrics: true,
+    backup: 'file-by-file',
+  };
+  const noFullPowerTip = t('dash.noRemotePower');
+
+  return (
+    <div className="space-y-5">
+      {/* Top header */}
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div className="flex items-center gap-3">
+          <button
+            data-testid="back-to-dashboard-btn"
+            onClick={onBack}
+            className="rounded-xl border border-slate-800 bg-slate-900 p-2 text-slate-400 hover:bg-slate-800 hover:text-white"
+          >
+            <ArrowLeft className="h-4 w-4" />
+          </button>
+          <div>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <h1 className="text-xl font-bold text-white">{server.name}</h1>
+              {isRemote && (
+                <span className="rounded-full border border-indigo-500/30 bg-indigo-500/15 px-2.5 py-0.5 text-xs font-semibold text-indigo-300">
+                  {t('server.remoteBadge', { host: server.remoteHost || '' })}
+                </span>
+              )}
+              <StatusBadge status={status} />
+            </div>
+            <p className="mt-0.5 text-xs text-slate-400">
+              <span className="uppercase font-medium text-slate-300">{server.type}</span> • MC {server.mcVersion} •{' '}
+              {t('server.address')}{' '}
+              <code className="text-emerald-300">
+                {server.remoteHost ? `${server.remoteHost}:${server.port}` : `localhost:${server.port}`}
+              </code>
+            </p>
+          </div>
+        </div>
+
+        {/* Control Buttons */}
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            onClick={() => runAction('start')}
+            disabled={actionBusy || isActive || status === 'installing' || caps.power !== 'full'}
+            title={caps.power !== 'full' ? noFullPowerTip : t('dash.startTip')}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-sm font-semibold text-white hover:bg-emerald-500 disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            <Play className="h-4 w-4" /> Start
+          </button>
+          <button
+            onClick={() => runAction('stop')}
+            disabled={actionBusy || !isActive || status === 'stopping' || !caps.power}
+            title={
+              !caps.power
+                ? noFullPowerTip
+                : caps.power === 'stop-only'
+                ? t('server.stopRconTip')
+                : t('server.stopTip')
+            }
+            className="inline-flex items-center gap-1.5 rounded-xl bg-amber-600 px-3.5 py-2 text-sm font-semibold text-white hover:bg-amber-500 disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            <Square className="h-4 w-4" /> Stop
+          </button>
+          <button
+            onClick={() => runAction('restart')}
+            disabled={actionBusy || status === 'installing' || caps.power !== 'full'}
+            title={caps.power !== 'full' ? noFullPowerTip : t('server.restartTip')}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800 px-3.5 py-2 text-sm font-semibold text-slate-100 hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            <RotateCw className="h-4 w-4" /> Restart
+          </button>
+          <button
+            onClick={() => {
+              if (window.confirm(t('server.killConfirm'))) {
+                runAction('kill');
+              }
+            }}
+            disabled={actionBusy || !isActive || caps.power !== 'full'}
+            title={caps.power !== 'full' ? noFullPowerTip : t('server.killTip')}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-rose-500/40 bg-rose-500/15 px-3.5 py-2 text-sm font-semibold text-rose-300 hover:bg-rose-500/25 disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            <Skull className="h-4 w-4" /> Kill
+          </button>
+        </div>
+      </div>
+
+      {/* Install Progress */}
+      {status === 'installing' && (
+        <div className="rounded-xl border border-sky-500/30 bg-sky-500/10 p-4">
+          <div className="flex justify-between text-sm text-sky-200">
+            <span>{server.installMessage || t('dash.downloading')}</span>
+            <span>{server.installProgress ?? 0}%</span>
+          </div>
+          <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-slate-800">
+            <div
+              className="h-full bg-sky-500 transition-all"
+              style={{ width: `${server.installProgress ?? 0}%` }}
+            />
+          </div>
+        </div>
+      )}
+
+      {/* Crash alert */}
+      {crashAlert && (
+        <div className="flex flex-wrap items-start justify-between gap-3 rounded-xl border border-rose-500/40 bg-rose-500/15 p-4 text-sm text-rose-200">
+          <div className="flex items-start gap-3">
+            <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-rose-400" />
+            <div>
+              <div className="font-semibold">{t('server.crashTitle')}</div>
+              <p className="mt-0.5 text-xs text-rose-300">{crashAlert.message}</p>
+              {crashAlert.willAutoRestart && (
+                <p className="mt-1 text-xs font-medium text-amber-300">{t('server.crashAutoRestart')}</p>
+              )}
+            </div>
+          </div>
+          {crashAlert.suggestJavaMajor && (
+            <button
+              onClick={() => {
+                const target = crashAlert.suggestJavaMajor!;
+                ipc('java:download', target).catch(() => {});
+                onOpenJavaManager(target);
+              }}
+              className="shrink-0 rounded-lg bg-amber-500 px-3.5 py-2 text-xs font-semibold text-slate-950 hover:bg-amber-400"
+            >
+              {t('server.tryDownloadJava', { major: crashAlert.suggestJavaMajor })}
+            </button>
+          )}
+        </div>
+      )}
+
+      {status === 'error' && server.lastError && !crashAlert && (
+        <div
+          data-testid="server-error-banner"
+          className="flex items-start gap-3 rounded-xl border border-rose-500/30 bg-rose-500/10 p-4 text-sm text-rose-200"
+        >
+          <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-rose-400" />
+          <div>
+            <div className="font-semibold text-rose-300">{t('server.startErrorTitle')}</div>
+            <p className="mt-0.5 text-xs text-rose-200">{server.lastError}</p>
+          </div>
+        </div>
+      )}
+
+      {error && (
+        <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-3.5 text-sm text-rose-300">
+          {error}
+        </div>
+      )}
+
+      {/* Live Metrics */}
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-4">
+          <div className="flex items-center justify-between text-xs text-slate-400">
+            <span>{t('common.players')}</span>
+            <Users className="h-4 w-4 text-emerald-400" />
+          </div>
+          <div className="mt-2 text-2xl font-bold text-white">
+            {metrics.onlinePlayers} <span className="text-sm font-normal text-slate-500">/ {metrics.maxPlayers}</span>
+          </div>
+        </div>
+
+        <div className="surface p-4">
+          <div className="flex items-center justify-between text-xs text-slate-400">
+            <span>{t('server.ramUsage')}</span>
+            <HardDrive className="h-4 w-4 text-sky-400" />
+          </div>
+          <div className="tabular mt-2 text-2xl font-bold text-white">
+            {metrics.memoryMb} <span className="text-sm font-normal text-slate-500">/ {server.maxRamMb} MB</span>
+          </div>
+          {server.ramMode === 'performance' && (
+            <div className="mt-1 text-[11px] text-sky-300">
+              {t('server.ramReserved', { gb: (server.maxRamMb / 1024).toFixed(1) })}
+            </div>
+          )}
+        </div>
+
+        <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-4">
+          <div className="flex items-center justify-between text-xs text-slate-400">
+            <span>CPU</span>
+            <Cpu className="h-4 w-4 text-amber-400" />
+          </div>
+          <div className="mt-2 text-2xl font-bold text-white">{metrics.cpuPercent}%</div>
+        </div>
+
+        <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-4">
+          <div className="flex items-center justify-between text-xs text-slate-400">
+            <span>TPS {server.type === 'paper' || server.type === 'purpur' ? '(Paper/Purpur)' : ''}</span>
+            <Activity className="h-4 w-4 text-purple-400" />
+          </div>
+          <div className="mt-2 text-2xl font-bold text-white">
+            {metrics.tps !== null ? metrics.tps.toFixed(1) : '—'}
+          </div>
+        </div>
+      </div>
+
+      {!isRemote && <JoinInfoCard port={server.port} serverId={server.id} />}
+
+      {/* Tabs */}
+      <div className="flex flex-wrap items-center gap-1 border-b border-slate-800">
+        {(
+          [
+            ['console', t('server.tabConsole')],
+            ['addons', server.type === 'paper' || server.type === 'purpur' ? 'Plugin' : 'Mod'],
+            ['worlds', t('server.tabWorlds')],
+            ['players', t('server.tabPlayers')],
+            ['properties', 'server.properties'],
+            ['files', t('server.tabFiles')],
+            ['settings', t('server.tabSettings')],
+          ] as const
+        ).map(([id, label]) => (
+          <button
+            key={id}
+            data-testid={`tab-${id}`}
+            onClick={() => setActiveTab(id)}
+            className={`border-b-2 px-3.5 py-2.5 text-sm font-medium transition ${
+              activeTab === id
+                ? 'border-emerald-500 text-emerald-400'
+                : 'border-transparent text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {activeTab === 'console' ? (
+        <ConsoleView
+          serverId={serverId}
+          logs={logs}
+          disabled={!caps.command || (!isRemote && !isActive)}
+          onSendCommand={handleSendCommand}
+          onClearLocal={() => setLogs([])}
+        />
+      ) : activeTab === 'addons' ? (
+        <Suspense fallback={<div className="py-10 text-center text-sm text-slate-400">{t('server.loadingTab')}</div>}>
+          <AddonsManager server={server} pluginErrors={pluginErrors} onRestartServer={() => runAction('restart')} />
+        </Suspense>
+      ) : activeTab === 'worlds' ? (
+        <Suspense fallback={<div className="py-10 text-center text-sm text-slate-400">{t('server.loadingTab')}</div>}>
+          <WorldsBackupManager server={server} />
+        </Suspense>
+      ) : activeTab === 'players' ? (
+        <PlayersManager server={server} />
+      ) : activeTab === 'properties' ? (
+        <PropertiesEditor server={server} />
+      ) : activeTab === 'files' ? (
+        <Suspense fallback={<div className="py-10 text-center text-sm text-slate-400">{t('server.loadingTab')}</div>}>
+          <FileManager server={server} />
+        </Suspense>
+      ) : (
+        <form onSubmit={handleSaveSettings} className="space-y-5 rounded-2xl border border-slate-800 bg-slate-900/60 p-6">
+          {saveMessage && (
+            <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-sm text-emerald-300">
+              {saveMessage}
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div>
+              <label className="mb-1.5 block text-sm font-medium text-slate-300">{t('server.displayName')}</label>
+              <input
+                type="text"
+                value={editName}
+                onChange={(e) => setEditName(e.target.value)}
+                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3.5 py-2 text-sm text-white outline-none focus:border-emerald-500"
+              />
+            </div>
+            <div>
+              <label className="mb-1.5 block text-sm font-medium text-slate-300">{t('create.port')}</label>
+              <input
+                type="number"
+                value={editPort}
+                onChange={(e) => setEditPort(Number(e.target.value))}
+                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3.5 py-2 text-sm text-white outline-none focus:border-emerald-500"
+              />
+            </div>
+            <div>
+              <label className="mb-1.5 block text-sm font-medium text-slate-300">{t('create.minRam')}</label>
+              <input
+                type="number"
+                step={256}
+                value={editMinRam}
+                onChange={(e) => setEditMinRam(Number(e.target.value))}
+                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3.5 py-2 text-sm text-white outline-none focus:border-emerald-500"
+              />
+            </div>
+            <div>
+              <label className="mb-1.5 block text-sm font-medium text-slate-300">{t('create.maxRam')}</label>
+              <input
+                type="number"
+                step={256}
+                value={editMaxRam}
+                onChange={(e) => setEditMaxRam(Number(e.target.value))}
+                className="tabular w-full rounded-lg border border-slate-700 bg-slate-950 px-3.5 py-2 text-sm text-white outline-none focus:border-emerald-500"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="mb-1.5 block text-sm font-medium text-slate-300">{t('server.ramModeLabel')}</label>
+            <select
+              value={editRamMode}
+              onChange={(e) => setEditRamMode(e.target.value as RamMode)}
+              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3.5 py-2 text-sm text-white outline-none focus:border-emerald-500"
+            >
+              <option value="balanced">{t('server.ramBalancedLong')}</option>
+              <option value="eco">{t('server.ramEcoLong')}</option>
+              <option value="performance">{t('server.ramPerfLong')}</option>
+              <option value="custom">{t('server.ramCustomLong')}</option>
+            </select>
+          </div>
+
+          {ramRec && (
+            <div className="space-y-2">
+              <div className="rounded-xl border border-white/[0.06] bg-white/[0.02] px-3.5 py-2.5 text-xs text-slate-400">
+                <span className="text-slate-200">{ramRec.reason}</span>{' '}
+                {tr('create.hostRam', {
+                  total: <span className="tabular text-slate-200">{(ramRec.totalRamMb / 1024).toFixed(1)}</span>,
+                  free: <span className="tabular text-slate-200">{(ramRec.freeRamMb / 1024).toFixed(1)}</span>,
+                })}
+              </div>
+              {ramRec.warningLevel !== 'none' && ramRec.warningMessage && (
+                <div
+                  className={`flex items-start gap-2 rounded-xl border px-3.5 py-2.5 text-xs ${
+                    ramRec.warningLevel === 'danger'
+                      ? 'border-rose-500/30 bg-rose-500/10 text-rose-300'
+                      : 'border-amber-500/30 bg-amber-500/10 text-amber-200'
+                  }`}
+                >
+                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+                  <span>{ramRec.warningMessage}</span>
+                </div>
+              )}
+            </div>
+          )}
+
+          <div>
+            <label className="mb-1.5 block text-sm font-medium text-slate-300">{t('server.javaVersion')}</label>
+            <select
+              value={editJavaPath}
+              onChange={(e) => setEditJavaPath(e.target.value)}
+              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3.5 py-2 text-sm text-white outline-none focus:border-emerald-500"
+            >
+              <option value="">{t('server.javaAuto')}</option>
+              {javaInstallations.map((j) => (
+                <option key={j.path} value={j.path}>
+                  Java {j.majorVersion} ({j.rawVersion}) —{' '}
+                  {j.source === 'managed'
+                    ? t('server.javaManaged')
+                    : j.source === 'launcher'
+                    ? t('server.javaLauncher')
+                    : t('server.javaSystem')}{' '}
+                  ({j.path})
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label className="mb-1.5 block text-sm font-medium text-slate-300">{t('server.jvmArgs')}</label>
+            <input
+              type="text"
+              value={editJvmArgs}
+              onChange={(e) => setEditJvmArgs(e.target.value)}
+              placeholder={t('server.jvmArgsPlaceholder')}
+              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3.5 py-2 font-mono text-sm text-white outline-none focus:border-emerald-500"
+            />
+          </div>
+
+          <label className="flex cursor-pointer items-center gap-2.5 text-sm text-slate-300">
+            <input
+              type="checkbox"
+              checked={editAutoRestart}
+              onChange={(e) => setEditAutoRestart(e.target.checked)}
+              className="h-4 w-4 rounded border-slate-600 bg-slate-950 text-emerald-500"
+            />
+            {t('server.autoRestartLong')}
+          </label>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-800 pt-4">
+            <button
+              type="button"
+              onClick={handleDelete}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-2 text-sm font-medium text-rose-300 hover:bg-rose-500/20"
+            >
+              <Trash2 className="h-4 w-4" /> {server.rootDir ? t('server.removeOrDelete') : t('server.deleteServer')}
+            </button>
+
+            <button
+              type="submit"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-5 py-2 text-sm font-semibold text-white hover:bg-emerald-500"
+            >
+              <Save className="h-4 w-4" /> {t('server.saveChanges')}
+            </button>
+          </div>
+        </form>
+      )}
+
+      {showEula && (
+        <EulaModal
+          serverName={server.name}
+          onAccept={handleAcceptEula}
+          onClose={() => setShowEula(false)}
+          loading={actionBusy}
+        />
+      )}
+
+      {showBackupPrompt && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-md rounded-2xl border border-slate-800 bg-slate-900 p-6 shadow-2xl">
+            <h3 className="text-lg font-bold text-white">{t('server.backupPromptTitle')}</h3>
+            <p className="mt-2 text-sm text-slate-300">
+              {tr('server.backupPromptBody', { name: <strong>{server.name}</strong> })}
+            </p>
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                onClick={() => handleConfirmFirstRunBackup(false)}
+                className="rounded-lg border border-slate-700 px-3.5 py-2 text-xs font-medium text-slate-300 hover:bg-slate-800"
+              >
+                {t('server.backupPromptSkip')}
+              </button>
+              <button
+                onClick={() => handleConfirmFirstRunBackup(true)}
+                className="rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-500"
+              >
+                {t('server.backupPromptOk')}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showDeleteModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-md rounded-2xl border border-slate-800 bg-slate-900 p-6 shadow-2xl">
+            <h3 className="text-lg font-bold text-white">{t('server.removeTitle')}</h3>
+            <p className="mt-2 text-sm text-slate-300">
+              {tr('server.removeInPlaceDesc', { name: <strong>{server.name}</strong> })}
+            </p>
+            <p className="mt-1 rounded-lg bg-slate-950 p-2 font-mono text-xs text-slate-400 break-all">
+              {server.rootDir}
+            </p>
+            <p className="mt-2 text-xs text-emerald-300">
+              {tr('server.removeKeepNote', { bold: <strong>{t('server.removeKeepBold')}</strong> })}
+            </p>
+            <label className="mt-4 flex cursor-pointer items-start gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-200">
+              <input
+                type="checkbox"
+                checked={deleteFilesChecked}
+                onChange={(e) => setDeleteFilesChecked(e.target.checked)}
+                className="mt-0.5"
+              />
+              <span>{t('server.removeAlsoDelete')}</span>
+            </label>
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                onClick={() => setShowDeleteModal(false)}
+                className="rounded-lg border border-slate-700 px-4 py-2 text-xs text-slate-300 hover:bg-slate-800"
+              >
+                {t('common.cancel')}
+              </button>
+              <button
+                onClick={handleConfirmInPlaceDelete}
+                className={`rounded-lg px-4 py-2 text-xs font-semibold text-white ${
+                  deleteFilesChecked ? 'bg-rose-600 hover:bg-rose-500' : 'bg-sky-600 hover:bg-sky-500'
+                }`}
+              >
+                {deleteFilesChecked ? t('server.removeDeleteBtn') : t('server.removeKeepBtn')}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

@@ -1,0 +1,33 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "strict": true,
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "resolveJsonModule": true,
+    "noEmit": true,
+    "types": ["node"]
+  },
+  "include": [
+    "electron/**/*",
+    "backend/src/config.ts",
+    "backend/src/db/store.ts",
+    "backend/src/db/secrets.ts",
+    "backend/src/backends/**/*",
+    "backend/src/services/java-service.ts",
+    "backend/src/services/version-service.ts",
+    "backend/src/services/server-manager.ts",
+    "backend/src/services/jar-inspector.ts",
+    "backend/src/services/addon-service.ts",
+    "backend/src/services/plugin-service.ts",
+    "backend/src/services/mod-service.ts",
+    "backend/src/services/world-service.ts",
+    "backend/src/services/backup-service.ts",
+    "backend/src/services/player-service.ts",
+    "backend/src/services/file-service.ts",
+    "backend/src/services/import-service.ts",
+    "backend/src/utils/**/*"
+  ]
+}

@@ -1,0 +1,719 @@
+/**
+ * playit.gg: cho bạn bè vào server qua Internet mà không cần mở port, không lộ IP thật.
+ *
+ * - playit.exe (bản chính thức, có chữ ký số, giấy phép BSD-2) được đóng gói sẵn trong bộ cài.
+ * - Panel tự làm phần liên kết (claim) và tạo đường hầm qua API của playit; playit.exe chỉ
+ *   việc chạy ngầm để chuyển kết nối. Một tiến trình playit phục vụ mọi server.
+ * - playit.exe chạy kiểu "portable" và đọc khoá từ %LOCALAPPDATA%\playit_gg\playit.toml.
+ *   Khi panel là bên tạo ra thư mục đó, panel để lại file đánh dấu OWNED_MARKER để trình
+ *   gỡ cài đặt biết được phép xoá; playit cài riêng của người dùng thì không đụng vào.
+ */
+import { spawn, type ChildProcess } from 'node:child_process';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import { getSetting, setSetting } from '../db/store.js';
+import { getServer, listServers, onAnyServerEvent } from './server-manager.js';
+
+const API_BASE = 'https://api.playit.gg';
+const CLAIM_TIMEOUT_MS = 10 * 60_000;
+export const OWNED_MARKER = '.mcpanel-owned';
+
+// ---------- đường dẫn ----------
+
+let binaryPath: string | null = null;
+/** Electron main báo vị trí playit.exe (resources/playit khi đã đóng gói, vendor/playit khi dev) */
+export function setPlayitBinaryPath(p: string): void {
+  binaryPath = p;
+}
+
+function configDir(): string {
+  const base = process.env.PLAYIT_CONFIG_DIR_OVERRIDE // chỉ dùng cho test
+    || process.env.LOCALAPPDATA
+    || path.join(os.homedir(), 'AppData', 'Local');
+  return process.env.PLAYIT_CONFIG_DIR_OVERRIDE ? base : path.join(base, 'playit_gg');
+}
+function secretFile(): string {
+  return path.join(configDir(), 'playit.toml');
+}
+
+// ---------- khoá bí mật ----------
+
+export function parseSecretFile(content: string): string | null {
+  const trimmed = content.trim();
+  if (/^[0-9a-f]+$/i.test(trimmed) && trimmed.length % 2 === 0) return trimmed;
+  const m = /^\s*secret_key\s*=\s*["']([0-9a-fA-F]+)["']\s*$/m.exec(content);
+  return m ? m[1] : null;
+}
+
+function readSecret(): string | null {
+  try {
+    return parseSecretFile(fs.readFileSync(secretFile(), 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
+function writeSecret(secret: string): void {
+  const dir = configDir();
+  const existed = fs.existsSync(dir);
+  fs.mkdirSync(dir, { recursive: true });
+  // Chỉ đánh dấu "của MCRiu" khi chính app tạo ra thư mục này
+  if (!existed || fs.existsSync(path.join(dir, OWNED_MARKER))) {
+    fs.writeFileSync(path.join(dir, OWNED_MARKER), 'Tạo bởi MCRiu. Gỡ MCRiu sẽ xoá thư mục này.\r\n');
+  }
+  fs.writeFileSync(secretFile(), `secret_key = "${secret}"\n`, { mode: 0o600 });
+}
+
+// ---------- gọi API ----------
+
+export class PlayitApiError extends Error {
+  constructor(public readonly kind: string, message: string) {
+    super(message);
+  }
+}
+
+async function api<T>(apiPath: string, body: unknown, secret?: string | null): Promise<T> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json', Accept: 'application/json' };
+  if (secret) headers.Authorization = `Agent-Key ${secret.trim()}`;
+  let res: Response;
+  try {
+    res = await fetch(API_BASE + apiPath, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(body ?? {}),
+      signal: AbortSignal.timeout(15_000),
+    });
+  } catch (err) {
+    throw new PlayitApiError('network', `Không kết nối được playit.gg (${(err as Error).message}). Kiểm tra mạng.`);
+  }
+  if (res.status === 429) throw new PlayitApiError('rate', 'playit.gg đang giới hạn yêu cầu, thử lại sau ít phút.');
+  const text = await res.text();
+  let json: { status?: string; data?: unknown };
+  try {
+    json = JSON.parse(text);
+  } catch {
+    throw new PlayitApiError('bad', `playit.gg trả về dữ liệu lạ (HTTP ${res.status}).`);
+  }
+  if (json.status === 'success') return json.data as T;
+  if (json.status === 'fail') throw new PlayitApiError('fail', String(typeof json.data === 'string' ? json.data : JSON.stringify(json.data)));
+  const e = (json.data ?? {}) as { type?: string; message?: unknown };
+  const msg = typeof e.message === 'string' ? e.message : JSON.stringify(e.message ?? json);
+  throw new PlayitApiError(e.type === 'auth' ? 'auth' : 'error', msg);
+}
+
+interface AgentTunnel {
+  id: string;
+  name: string | null;
+  port: { from: number; to: number };
+  proto: string;
+  local_ip: string;
+  local_port: number;
+  tunnel_type: string | null;
+  assigned_domain: string;
+  custom_domain: string | null;
+  disabled: unknown;
+}
+interface AgentRunData {
+  agent_id: string;
+  account_status: string;
+  tunnels: AgentTunnel[];
+  pending: Array<{ id: string; name: string | null; tunnel_type: string | null; is_disabled: boolean }>;
+}
+
+function rundata(secret: string): Promise<AgentRunData> {
+  return api<AgentRunData>('/agents/rundata', {}, secret);
+}
+
+// ---------- liên kết (claim) ----------
+
+interface ClaimState {
+  code: string;
+  url: string;
+  state: 'waiting' | 'approved' | 'rejected' | 'expired' | 'error';
+  message?: string;
+  startedAt: number;
+}
+let claim: ClaimState | null = null;
+let claimLoop: Promise<void> | null = null;
+
+/** Bắt đầu liên kết: trả về link để mở trình duyệt. Gọi lại khi đang chờ thì trả về link cũ. */
+export function startLink(): { url: string } {
+  if (claim && claim.state === 'waiting' && Date.now() - claim.startedAt < CLAIM_TIMEOUT_MS) {
+    return { url: claim.url };
+  }
+  const code = crypto.randomBytes(5).toString('hex');
+  claim = { code, url: `https://playit.gg/claim/${code}`, state: 'waiting', startedAt: Date.now() };
+  const mine = claim;
+  claimLoop = runClaim(mine).catch((err) => {
+    if (claim === mine && mine.state === 'waiting') {
+      mine.state = 'error';
+      mine.message = (err as Error).message;
+    }
+  });
+  return { url: mine.url };
+}
+
+export function cancelLink(): void {
+  if (claim && claim.state === 'waiting') claim.state = 'expired';
+  claim = null;
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+async function runClaim(c: ClaimState): Promise<void> {
+  while (claim === c && c.state === 'waiting') {
+    if (Date.now() - c.startedAt > CLAIM_TIMEOUT_MS) {
+      c.state = 'expired';
+      return;
+    }
+    let setup: string;
+    try {
+      setup = await api<string>('/claim/setup', { code: c.code, agent_type: 'self-managed', version: 'MCRiu 1.0.0' });
+    } catch (err) {
+      if (err instanceof PlayitApiError && err.kind === 'fail' && /Expired/i.test(err.message)) {
+        c.state = 'expired';
+        return;
+      }
+      await sleep(2000);
+      continue;
+    }
+    if (setup === 'UserRejected') {
+      c.state = 'rejected';
+      return;
+    }
+    if (setup === 'UserAccepted') break;
+    await sleep(1500);
+  }
+  if (claim !== c || c.state !== 'waiting') return;
+  for (;;) {
+    try {
+      const { secret_key } = await api<{ secret_key: string }>('/claim/exchange', { code: c.code });
+      writeSecret(secret_key);
+      c.state = 'approved';
+      void refreshAfterLink();
+      return;
+    } catch (err) {
+      if (err instanceof PlayitApiError && err.kind === 'fail' && /Rejected/i.test(err.message)) {
+        c.state = 'rejected';
+        return;
+      }
+      if (Date.now() - c.startedAt > CLAIM_TIMEOUT_MS || claim !== c) {
+        c.state = 'expired';
+        return;
+      }
+      await sleep(2000);
+    }
+  }
+}
+
+/** Chờ vòng liên kết đang chạy (chỉ dùng cho test) */
+export function _waitClaimLoop(): Promise<void> {
+  return claimLoop ?? Promise.resolve();
+}
+
+async function refreshAfterLink(): Promise<void> {
+  // Server nào đã bật "mở cho bạn bè" và đang chạy thì tạo đường hầm + chạy playit luôn
+  for (const id of enabledServerIds()) {
+    try {
+      await ensureTunnel(id);
+    } catch {
+      // trạng thái lỗi sẽ hiện ở getStatus
+    }
+  }
+  syncProcess();
+}
+
+// ---------- cấu hình theo server ----------
+
+interface ServerTunnelPref {
+  enabled: boolean;
+  tunnelId?: string;
+  localPort?: number;
+}
+function readPrefs(): Record<string, ServerTunnelPref> {
+  try {
+    return JSON.parse(getSetting('playit.servers', '{}')) as Record<string, ServerTunnelPref>;
+  } catch {
+    return {};
+  }
+}
+function writePrefs(p: Record<string, ServerTunnelPref>): void {
+  setSetting('playit.servers', JSON.stringify(p));
+}
+function readPendingDeletes(): string[] {
+  try {
+    const arr = JSON.parse(getSetting('playit.pendingDeletes', '[]'));
+    return Array.isArray(arr) ? arr.filter((x): x is string => typeof x === 'string' && x.length > 0) : [];
+  } catch {
+    return [];
+  }
+}
+function writePendingDeletes(ids: string[]): void {
+  const unique = Array.from(new Set(ids.filter(Boolean)));
+  setSetting('playit.pendingDeletes', JSON.stringify(unique));
+}
+function addPendingDelete(tunnelId: string): void {
+  const list = readPendingDeletes();
+  if (!list.includes(tunnelId)) {
+    list.push(tunnelId);
+    writePendingDeletes(list);
+  }
+}
+function isManagedTunnelName(name: string | null | undefined): boolean {
+  return typeof name === 'string' && (name.startsWith('MCRiu - ') || name.startsWith('MC Panel - '));
+}
+function isTunnelNotFoundError(err: unknown): boolean {
+  return err instanceof PlayitApiError && /TunnelNotFound/i.test(err.message);
+}
+function enabledServerIds(): string[] {
+  return Object.entries(readPrefs())
+    .filter(([id, v]) => v.enabled && getServer(id))
+    .map(([id]) => id);
+}
+
+// ---------- xoá đường hầm & dọn đường hầm mồ côi ----------
+
+const CLEANUP_INTERVAL_MS = 10 * 60_000;
+let lastCleanupAt = 0;
+let cleanupInFlight = false;
+
+/** Chỉ dùng cho unit test: đặt lại cache & đồng hồ giới hạn dọn dẹp */
+export function _resetPlayitStateForTest(): void {
+  cachedRun = null;
+  lastCleanupAt = 0;
+  cleanupInFlight = false;
+  lastError = null;
+  claim = null;
+}
+
+/**
+ * Xoá 1 đường hầm trên playit.gg.
+ * Trả về true nếu đã xoá xong (kể cả TunnelNotFound), false nếu lỗi mạng/tạm thời cần thử lại.
+ */
+async function tryDeleteRemoteTunnel(tunnelId: string, secret: string): Promise<boolean> {
+  try {
+    await api('/tunnels/delete', { tunnel_id: tunnelId }, secret);
+    return true;
+  } catch (err) {
+    if (isTunnelNotFoundError(err)) return true;
+    return false;
+  }
+}
+
+/**
+ * Gọi sau khi xoá server khỏi app: xoá đường hầm playit tương ứng trên playit.gg (nếu có).
+ * Lỗi mạng sẽ đưa tunnelId vào 'playit.pendingDeletes' để thử lại sau.
+ */
+export async function onServerDeleted(serverId: string): Promise<void> {
+  const prefs = readPrefs();
+  const pref = prefs[serverId];
+  const tunnelId = pref?.tunnelId;
+
+  if (pref) {
+    delete prefs[serverId];
+    writePrefs(prefs);
+  }
+
+  if (tunnelId) {
+    const secret = readSecret();
+    if (secret) {
+      const ok = await tryDeleteRemoteTunnel(tunnelId, secret);
+      if (ok) {
+        console.log(`[playit] Đã xoá đường hầm của server đã xoá (${serverId}): ${tunnelId}`);
+      } else {
+        addPendingDelete(tunnelId);
+      }
+    }
+  }
+
+  cachedRun = null;
+  syncProcess();
+}
+
+/**
+ * Dọn đường hầm mồ côi (giới hạn tối đa 1 lần mỗi 10 phút):
+ * 1. Thử xoá lại các mục trong playit.pendingDeletes.
+ * 2. Với mỗi đường hầm của agent này (tunnels + pending) có tên bắt đầu bằng "MCRiu - " hoặc "MC Panel - "
+ *    nhưng không khớp tunnelId của server nào còn tồn tại → xoá và ghi log.
+ *    KHÔNG đụng vào đường hầm có tên khác (người dùng tự tạo trên web).
+ */
+export async function cleanupOrphanTunnels(existingRun?: AgentRunData, force = false): Promise<void> {
+  const secret = readSecret();
+  if (!secret) return;
+  if (cleanupInFlight) return;
+  if (!force && lastCleanupAt > 0 && Date.now() - lastCleanupAt < CLEANUP_INTERVAL_MS) return;
+
+  cleanupInFlight = true;
+  lastCleanupAt = Date.now();
+  let deletedAny = false;
+  try {
+    // 1. Thử xoá lại các đường hầm bị lỗi mạng trước đó
+    const pending = readPendingDeletes();
+    if (pending.length > 0) {
+      const stillPending: string[] = [];
+      for (const tid of pending) {
+        const ok = await tryDeleteRemoteTunnel(tid, secret);
+        if (ok) {
+          deletedAny = true;
+          console.log(`[playit] Đã xoá đường hầm chờ xoá (pendingDeletes): ${tid}`);
+        } else {
+          stillPending.push(tid);
+        }
+      }
+      writePendingDeletes(stillPending);
+    }
+
+    // 2. Lấy rundata nếu chưa có, rồi tìm đường hầm mồ côi do MCRiu/MC Panel tạo
+    let run = existingRun;
+    if (!run) {
+      try {
+        run = await getRunData(secret, 0);
+      } catch {
+        return;
+      }
+    }
+
+    const existingServerIds = new Set(listServers().map((s) => s.id));
+    const prefs = readPrefs();
+    const activeTunnelIds = new Set<string>();
+    for (const [sid, pref] of Object.entries(prefs)) {
+      if (existingServerIds.has(sid) && pref.tunnelId) {
+        activeTunnelIds.add(pref.tunnelId);
+      }
+    }
+
+    const candidates: Array<{ id: string; name: string | null }> = [
+      ...run.tunnels.map((t) => ({ id: t.id, name: t.name })),
+      ...run.pending.map((t) => ({ id: t.id, name: t.name })),
+    ];
+
+    for (const t of candidates) {
+      if (!isManagedTunnelName(t.name)) continue;
+      if (activeTunnelIds.has(t.id)) continue;
+      const ok = await tryDeleteRemoteTunnel(t.id, secret);
+      if (ok) {
+        deletedAny = true;
+        console.log(`[playit] Đã xoá đường hầm mồ côi: "${t.name}" (${t.id})`);
+      } else {
+        addPendingDelete(t.id);
+      }
+    }
+  } finally {
+    if (deletedAny) cachedRun = null;
+    cleanupInFlight = false;
+  }
+}
+
+// ---------- đường hầm ----------
+
+let lastError: string | null = null;
+let cachedRun: { at: number; data: AgentRunData } | null = null;
+
+async function getRunData(secret: string, maxAgeMs = 4000): Promise<AgentRunData> {
+  if (cachedRun && Date.now() - cachedRun.at < maxAgeMs) return cachedRun.data;
+  const data = await rundata(secret);
+  cachedRun = { at: Date.now(), data };
+  return data;
+}
+
+async function ensureTunnel(serverId: string): Promise<void> {
+  const secret = readSecret();
+  if (!secret) return;
+  const server = getServer(serverId);
+  if (!server) return;
+  const port = Number((server as { port?: number }).port) || 25565;
+  const prefs = readPrefs();
+  const pref = prefs[serverId] ?? { enabled: true };
+  const run = await getRunData(secret, 0);
+
+  const all = [...run.tunnels.map((t) => t.id), ...run.pending.map((t) => t.id)];
+  if (pref.tunnelId && all.includes(pref.tunnelId)) {
+    // Đổi port server → tạo lại đường hầm với port mới
+    const t = run.tunnels.find((x) => x.id === pref.tunnelId);
+    if (!t || t.local_port === port) return;
+    await api('/tunnels/delete', { tunnel_id: pref.tunnelId }, secret).catch(() => {});
+  }
+
+  const name = `MCRiu - ${String((server as { name?: string }).name || serverId)}`.slice(0, 60);
+  const created = await api<{ id: string }>(
+    '/tunnels/create',
+    {
+      name,
+      tunnel_type: 'minecraft-java',
+      port_type: 'tcp',
+      port_count: 1,
+      origin: { type: 'agent', data: { agent_id: run.agent_id, local_ip: '127.0.0.1', local_port: port } },
+      enabled: true,
+      alloc: null,
+      firewall_id: null,
+      proxy_protocol: null,
+    },
+    secret,
+  );
+  prefs[serverId] = { ...pref, enabled: true, tunnelId: created.id, localPort: port };
+  writePrefs(prefs);
+  cachedRun = null;
+}
+
+// ---------- tiến trình playit.exe ----------
+
+let child: ChildProcess | null = null;
+let childLog: string[] = [];
+let stoppingChild = false;
+
+function pushLog(chunk: Buffer): void {
+  for (const line of chunk.toString('utf8').split(/\r?\n/)) {
+    if (line.trim()) childLog.push(line.slice(0, 400));
+  }
+  if (childLog.length > 200) childLog = childLog.slice(-200);
+}
+
+function isServerOn(serverId: string): boolean {
+  const s = getServer(serverId) as { status?: string } | null;
+  return !!s && ['starting', 'running', 'online'].includes(String(s.status));
+}
+
+function wantProcess(): boolean {
+  if (!readSecret()) return false;
+  return enabledServerIds().some(isServerOn);
+}
+
+/** Bật/tắt playit.exe cho khớp: chạy khi có ít nhất một server đang bật "mở cho bạn bè" và đang chạy */
+export function syncProcess(): void {
+  const want = wantProcess();
+  if (want && !child) startProcess();
+  else if (!want && child) stopProcess();
+}
+
+function startProcess(): void {
+  if (!binaryPath || !fs.existsSync(binaryPath)) {
+    lastError = 'Không tìm thấy playit.exe trong thư mục cài đặt. Hãy cài lại MCRiu.';
+    return;
+  }
+  lastError = null;
+  childLog = [];
+  stoppingChild = false;
+  const p = spawn(binaryPath, ['-s'], {
+    windowsHide: true,
+    stdio: ['pipe', 'pipe', 'pipe'],
+    env: { ...process.env, PLAYIT_LOG: 'info' },
+  });
+  child = p;
+  p.stdout?.on('data', pushLog);
+  p.stderr?.on('data', pushLog);
+  p.on('error', (err) => {
+    lastError = `Không chạy được playit: ${err.message}`;
+  });
+  p.on('exit', (code) => {
+    if (child === p) child = null;
+    if (!stoppingChild) {
+      const tail = childLog.slice(-3).join(' | ');
+      lastError = `playit đã dừng (mã ${code ?? '?'})${tail ? `: ${tail}` : ''}`;
+      // Thử chạy lại sau 5 giây nếu vẫn cần
+      setTimeout(() => {
+        if (!child && wantProcess()) startProcess();
+      }, 5000);
+    }
+  });
+}
+
+function stopProcess(): void {
+  const p = child;
+  if (!p) return;
+  stoppingChild = true;
+  child = null;
+  try {
+    p.stdin?.end();
+    p.kill();
+  } catch {
+    // ignore
+  }
+}
+
+/** Gọi khi thoát app */
+export function shutdownPlayit(): void {
+  stopProcess();
+}
+
+// ---------- API cho giao diện ----------
+
+export interface PlayitServerStatus {
+  bundled: boolean;
+  linked: boolean;
+  ownedByPanel: boolean;
+  claim: { url: string; state: ClaimState['state']; message?: string } | null;
+  enabled: boolean;
+  serverRunning: boolean;
+  agentRunning: boolean;
+  accountStatus: string | null;
+  tunnel: {
+    address: string;
+    numericAddress: string;
+    pending: boolean;
+    disabled: boolean;
+  } | null;
+  error: string | null;
+}
+
+export async function getStatus(serverId: string): Promise<PlayitServerStatus> {
+  const secret = readSecret();
+  const pref = readPrefs()[serverId];
+  const status: PlayitServerStatus = {
+    bundled: !!binaryPath && fs.existsSync(binaryPath),
+    linked: !!secret,
+    ownedByPanel: fs.existsSync(path.join(configDir(), OWNED_MARKER)),
+    claim: claim ? { url: claim.url, state: claim.state, message: claim.message } : null,
+    enabled: !!pref?.enabled,
+    serverRunning: isServerOn(serverId),
+    agentRunning: !!child,
+    accountStatus: null,
+    tunnel: null,
+    error: lastError,
+  };
+  if (!secret || !pref?.tunnelId) return status;
+  try {
+    const run = await getRunData(secret);
+    status.accountStatus = run.account_status;
+    void cleanupOrphanTunnels(run);
+    const t = run.tunnels.find((x) => x.id === pref.tunnelId);
+    if (t) {
+      const domain = t.custom_domain || t.assigned_domain;
+      status.tunnel = {
+        // Đường hầm minecraft-java có bản ghi SRV nên chỉ cần tên miền
+        address: domain,
+        numericAddress: `${t.assigned_domain}:${t.port.from}`,
+        pending: false,
+        disabled: !!t.disabled,
+      };
+    } else if (run.pending.some((x) => x.id === pref.tunnelId)) {
+      status.tunnel = { address: '', numericAddress: '', pending: true, disabled: false };
+    } else {
+      // Đường hầm đã bị xoá trên web playit → tạo lại khi bật
+      status.tunnel = null;
+    }
+  } catch (err) {
+    if (err instanceof PlayitApiError && err.kind === 'auth') {
+      status.error = 'Khoá liên kết playit không còn hợp lệ (có thể đã bị xoá trên playit.gg). Hãy liên kết lại.';
+      status.linked = false;
+    } else {
+      status.error = (err as Error).message;
+    }
+  }
+  return status;
+}
+
+export async function setEnabled(serverId: string, enabled: boolean): Promise<PlayitServerStatus> {
+  if (!getServer(serverId)) throw new Error('Không tìm thấy server');
+  const prefs = readPrefs();
+  prefs[serverId] = { ...(prefs[serverId] ?? {}), enabled };
+  writePrefs(prefs);
+  lastError = null;
+  if (enabled && readSecret()) {
+    try {
+      await ensureTunnel(serverId);
+    } catch (err) {
+      lastError = `Không tạo được đường hầm: ${(err as Error).message}`;
+    }
+  }
+  syncProcess();
+  return getStatus(serverId);
+}
+
+/** Bỏ liên kết: xoá các đường hầm do MCRiu/MC Panel tạo trên agent này, rồi xoá khoá và tắt playit */
+export async function unlink(): Promise<void> {
+  stopProcess();
+  const secret = readSecret();
+  if (secret) {
+    try {
+      const run = await rundata(secret);
+      const candidates: Array<{ id: string; name: string | null }> = [
+        ...run.tunnels.map((t) => ({ id: t.id, name: t.name })),
+        ...run.pending.map((t) => ({ id: t.id, name: t.name })),
+      ];
+      for (const t of candidates) {
+        if (!isManagedTunnelName(t.name)) continue;
+        const ok = await tryDeleteRemoteTunnel(t.id, secret);
+        if (ok) {
+          console.log(`[playit] Đã xoá đường hầm khi bỏ liên kết: "${t.name}" (${t.id})`);
+        }
+      }
+    } catch {
+      // Bỏ qua nếu lỗi mạng để vẫn bỏ liên kết được trên máy
+    }
+  }
+  const dir = configDir();
+  if (fs.existsSync(path.join(dir, OWNED_MARKER))) {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+  const prefs = readPrefs();
+  for (const k of Object.keys(prefs)) prefs[k] = { enabled: prefs[k].enabled };
+  writePrefs(prefs);
+  writePendingDeletes([]);
+  cachedRun = null;
+  claim = null;
+}
+
+/** Đo thời gian bắt tay TCP tới địa chỉ đường hầm (máy chủ playit gần nhất) */
+export function measurePing(host: string, port: number, timeoutMs = 4000): Promise<number | null> {
+  return new Promise((resolve) => {
+    const start = process.hrtime.bigint();
+    const sock = net.connect({ host, port });
+    const done = (v: number | null) => {
+      sock.destroy();
+      resolve(v);
+    };
+    sock.setTimeout(timeoutMs, () => done(null));
+    sock.once('connect', () => done(Number(process.hrtime.bigint() - start) / 1e6));
+    sock.once('error', () => done(null));
+  });
+}
+
+export async function pingTunnel(serverId: string): Promise<{ ms: number | null }> {
+  const st = await getStatus(serverId);
+  if (!st.tunnel?.numericAddress) return { ms: null };
+  const i = st.tunnel.numericAddress.lastIndexOf(':');
+  const host = st.tunnel.numericAddress.slice(0, i);
+  const port = Number(st.tunnel.numericAddress.slice(i + 1));
+  // lấy giá trị nhỏ nhất của 3 lần đo cho đỡ nhiễu
+  const results: number[] = [];
+  for (let k = 0; k < 3; k++) {
+    const ms = await measurePing(host, port);
+    if (ms != null) results.push(ms);
+  }
+  return { ms: results.length ? Math.round(Math.min(...results)) : null };
+}
+
+let unsubscribe: (() => void) | null = null;
+/** Theo dõi server bật/tắt để chạy/tắt playit cho khớp */
+export function initPlayit(): void {
+  if (unsubscribe) return;
+  unsubscribe = onAnyServerEvent((serverId, event) => {
+    if (event.type !== 'status') return;
+    if (!readPrefs()[serverId]?.enabled) return;
+    if (event.status === 'running' || event.status === 'starting') {
+      void ensureTunnel(serverId).catch((err) => {
+        lastError = `Không tạo được đường hầm: ${(err as Error).message}`;
+      }).finally(syncProcess);
+    } else {
+      syncProcess();
+    }
+  });
+  // Dọn server đã xoá khỏi danh sách (nếu có tunnelId thì đưa vào pendingDeletes để dọn trên playit.gg)
+  const ids = new Set(listServers().map((s) => s.id));
+  const prefs = readPrefs();
+  let changed = false;
+  for (const k of Object.keys(prefs)) {
+    if (!ids.has(k)) {
+      if (prefs[k]?.tunnelId) addPendingDelete(prefs[k].tunnelId);
+      delete prefs[k];
+      changed = true;
+    }
+  }
+  if (changed) writePrefs(prefs);
+  if (readSecret()) {
+    void cleanupOrphanTunnels();
+  }
+}

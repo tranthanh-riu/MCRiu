@@ -1,0 +1,186 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { _electron as electron, expect, test } from '@playwright/test';
+import { launchMcPanel, seedLocalServer, type LaunchedApp } from './helpers/electron-app.js';
+
+const SCREENSHOTS_DIR = path.resolve('tests/e2e/results/screenshots');
+
+test.describe('A2 (IP Warning) & B6 (i18n VI/EN)', () => {
+  let ctx: LaunchedApp | null = null;
+
+  test.afterEach(async ({}, testInfo) => {
+    if (ctx) {
+      await ctx.close(testInfo);
+      ctx = null;
+    }
+  });
+
+  test('A2. Khung cảnh báo lộ IP luôn hiện, bấm con mắt đổi đỏ, nút Dùng playit thay thế cuộn và nháy xanh', async () => {
+    fs.mkdirSync(SCREENSHOTS_DIR, { recursive: true });
+    ctx = await launchMcPanel((dataDir) => {
+      seedLocalServer(dataDir, {
+        id: 'paper-ip-warn',
+        name: 'PaperIPTest',
+        type: 'paper',
+        mcVersion: '1.21.4',
+        port: 25565,
+      });
+    });
+
+    // Không mở trình duyệt thật & mock publicIp để test ổn định
+    await ctx.app.evaluate(({ ipcMain, shell }) => {
+      shell.openExternal = async () => {};
+      ipcMain.removeHandler('system:publicIp');
+      ipcMain.handle('system:publicIp', async () => ({ ok: true, data: { ip: '203.0.113.42' } }));
+    });
+
+    const { page } = ctx;
+    await page.locator('[data-testid="server-card"][data-server-id="paper-ip-warn"]').click();
+    await page.getByTestId('join-info-card').waitFor({ state: 'visible' });
+
+    // 1. Khung cảnh báo luôn hiện kể cả khi chưa bấm "Xem IP Internet"
+    const warnBox = page.getByTestId('join-ip-warning');
+    await expect(warnBox).toBeVisible();
+    await expect(warnBox).toHaveAttribute('data-revealed', 'false');
+    await expect(warnBox).toHaveClass(/border-amber-500/);
+    await expect(warnBox).toContainText('Không nên để lộ IP này');
+
+    // Chụp ảnh khung cảnh báo màu vàng (trước khi hiện IP)
+    await page.getByTestId('join-info-card').screenshot({
+      path: path.join(SCREENSHOTS_DIR, 'ip-warning-amber.png'),
+    });
+
+    // 2. Bấm "Xem IP Internet" -> IP vẫn bị che, khung vẫn vàng; bấm nút con mắt -> khung chuyển đỏ
+    await page.getByTestId('join-get-public').click();
+    await page.getByTestId('join-public-toggle').waitFor({ state: 'visible' });
+    await expect(warnBox).toHaveAttribute('data-revealed', 'false');
+
+    await page.getByTestId('join-public-toggle').click();
+    await expect(warnBox).toHaveAttribute('data-revealed', 'true');
+    await expect(warnBox).toHaveClass(/border-rose-500/);
+    await expect(page.getByTestId('join-ip-revealed-note')).toBeVisible();
+
+    // Chụp ảnh khung cảnh báo màu đỏ (khi IP đang hiện đầy đủ)
+    await page.getByTestId('join-info-card').screenshot({
+      path: path.join(SCREENSHOTS_DIR, 'ip-warning-red.png'),
+    });
+
+    // 3. Bấm "Dùng playit thay thế" -> cuộn lên dòng playit và nháy viền xanh
+    const usePlayitBtn = page.getByTestId('join-use-playit');
+    await expect(usePlayitBtn).toBeVisible();
+    await usePlayitBtn.click();
+
+    const playitSection = page.getByTestId('playit-section');
+    await expect(playitSection).toHaveAttribute('data-highlighted', 'true');
+    const inViewport = await playitSection.evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      return r.top >= 0 && r.bottom <= window.innerHeight;
+    });
+    expect(inViewport).toBe(true);
+  });
+
+  test('B6. Chuyển English / giữ ngôn ngữ sau khởi động lại / đổi về Tiếng Việt / menu khay đổi theo', async () => {
+    fs.mkdirSync(SCREENSHOTS_DIR, { recursive: true });
+    const baseTmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mcriu-i18n-e2e-'));
+    const dataDir = path.join(baseTmp, 'data');
+    const userDataDir = path.join(baseTmp, 'userdata');
+    fs.mkdirSync(dataDir, { recursive: true });
+    fs.mkdirSync(userDataDir, { recursive: true });
+    seedLocalServer(dataDir, {
+      id: 'paper-i18n',
+      name: 'SurvivalWorld',
+      type: 'paper',
+      mcVersion: '1.21.4',
+      port: 25565,
+    });
+
+    const launchOnce = async () => {
+      const app = await electron.launch({
+        args: [path.resolve('out/main/index.js'), `--user-data-dir=${userDataDir}`],
+        env: { ...process.env, MC_DATA_DIR: dataDir },
+      });
+      await app.evaluate(({ shell }) => {
+        shell.openExternal = async () => {};
+      });
+      const page = await app.firstWindow();
+      await page.waitForLoadState('domcontentloaded');
+      return { app, page };
+    };
+
+    try {
+      // Lần mở 1: mặc định tiếng Việt -> đổi sang English
+      let session = await launchOnce();
+      let { app, page } = session;
+
+      await expect(page.getByText('Server của bạn')).toBeVisible();
+      await page.getByRole('button', { name: 'Cài đặt' }).first().click();
+      await page.getByTestId('language-card').waitFor({ state: 'visible' });
+
+      // Chụp ảnh thẻ Cập nhật (tiếng Việt)
+      await page.getByTestId('update-card').screenshot({
+        path: path.join(SCREENSHOTS_DIR, 'update-card.png'),
+      });
+
+      // Chuyển sang English
+      await page.getByTestId('lang-en').click();
+      await expect(page.getByRole('heading', { name: 'MCRiu settings' })).toBeVisible();
+      await expect(page.getByTestId('update-card')).toContainText('App updates');
+      await expect(page.getByRole('button', { name: 'Servers' }).first()).toBeVisible();
+      await expect(page.getByRole('button', { name: 'Quit app' }).first()).toBeVisible();
+
+      // Chụp ảnh trang Cài đặt tiếng Anh
+      await page.screenshot({ path: path.join(SCREENSHOTS_DIR, 'settings-en.png'), fullPage: true });
+
+      // Kiểm tra menu khay đã đổi sang tiếng Anh
+      await expect
+        .poll(async () => {
+          return app.evaluate(() => (globalThis as Record<string, unknown>).__mcriuTrayState);
+        })
+        .toMatchObject({ lang: 'en', openLabel: 'Open MCRiu' });
+
+      // Kiểm tra Dashboard tiếng Anh + chụp ảnh
+      await page.getByRole('button', { name: 'Servers' }).first().click();
+      await expect(page.getByRole('heading', { name: 'Your servers' })).toBeVisible();
+      await page.screenshot({ path: path.join(SCREENSHOTS_DIR, 'dashboard-en.png'), fullPage: true });
+
+      // Kiểm tra Modal tạo server tiếng Anh
+      await page.getByTestId('create-server-btn').click();
+      await expect(page.getByTestId('create-modal-title')).toHaveText('Create new Minecraft Server');
+      await page.getByRole('button', { name: 'Cancel' }).click();
+
+      // Kiểm tra trang server + thẻ "How to join" tiếng Anh
+      await page.locator('[data-testid="server-card"][data-server-id="paper-i18n"]').click();
+      await expect(page.getByTestId('join-info-card')).toContainText('How to join');
+      await expect(page.getByTestId('join-ip-warning')).toContainText('Keep this IP private');
+
+      await app.close();
+
+      // Lần mở 2: vẫn giữ English
+      session = await launchOnce();
+      app = session.app;
+      page = session.page;
+
+      await expect(page.getByRole('heading', { name: 'Your servers' })).toBeVisible();
+      await expect
+        .poll(async () => {
+          return app.evaluate(() => (globalThis as Record<string, unknown>).__mcriuTrayState);
+        })
+        .toMatchObject({ lang: 'en', openLabel: 'Open MCRiu' });
+
+      // Đổi lại Tiếng Việt -> giao diện & menu khay đổi về Tiếng Việt
+      await page.getByRole('button', { name: 'Settings' }).first().click();
+      await page.getByTestId('lang-vi').click();
+      await expect(page.getByRole('heading', { name: 'Cài đặt MCRiu' })).toBeVisible();
+      await expect
+        .poll(async () => {
+          return app.evaluate(() => (globalThis as Record<string, unknown>).__mcriuTrayState);
+        })
+        .toMatchObject({ lang: 'vi', openLabel: 'Mở MCRiu' });
+
+      await app.close();
+    } finally {
+      fs.rmSync(baseTmp, { recursive: true, force: true });
+    }
+  });
+});
