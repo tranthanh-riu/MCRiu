@@ -8,6 +8,7 @@ export interface ConfirmOptions {
   confirmText?: string;
   cancelText?: string;
   danger?: boolean;
+  defaultFocus?: 'confirm' | 'cancel';
 }
 
 type ConfirmFn = (options: string | ConfirmOptions) => Promise<boolean>;
@@ -61,7 +62,9 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
     // Hành động nguy hiểm (xoá, kill...) chọn sẵn nút Huỷ để lỡ bấm Enter không xoá mất dữ liệu;
     // hành động thường thì chọn sẵn nút xác nhận.
     const isDanger = current.options.danger ?? true;
-    const timer = setTimeout(() => (isDanger ? cancelBtnRef : okBtnRef).current?.focus(), 0);
+    const focusCancel =
+      current.options.defaultFocus === 'cancel' || (current.options.defaultFocus === undefined && isDanger);
+    const timer = setTimeout(() => (focusCancel ? cancelBtnRef : okBtnRef).current?.focus(), 0);
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();

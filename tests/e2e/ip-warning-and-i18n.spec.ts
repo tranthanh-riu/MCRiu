@@ -339,4 +339,99 @@ test.describe('A2 (IP Warning) & B6 (i18n VI/EN)', () => {
     await page.getByTestId('confirm-dialog-ok').click();
     await expect(page.getByTestId('cf-key-input')).toHaveValue('');
   });
+
+  test('Online-mode=false: confirm khi tắt, cảnh báo trang server (vàng/đỏ khi bật playit), tab Người chơi và bật lại', async () => {
+    let serverDir = '';
+    ctx = await launchMcPanel((dataDir) => {
+      serverDir = seedLocalServer(dataDir, {
+        id: 'paper-offline-warn',
+        name: 'OfflineWarnPaper',
+        type: 'paper',
+        mcVersion: '1.21.4',
+        port: 25565,
+      });
+      fs.writeFileSync(path.join(serverDir, 'server.properties'), 'server-port=25565\nonline-mode=true\n', 'utf8');
+    });
+
+    const { page } = ctx;
+    await page.locator('[data-testid="server-card"][data-server-id="paper-offline-warn"]').click();
+    await expect(page.getByTestId('offline-mode-warning')).toHaveCount(0);
+
+    // 1. Vào tab server.properties, tắt online-mode -> hiện confirm (nút Huỷ được chọn sẵn)
+    await page.getByTestId('tab-properties').click();
+    const onlineCb = page.getByTestId('prop-checkbox-online-mode');
+    await expect(onlineCb).toBeChecked();
+    await onlineCb.click();
+
+    const confirmDialog = page.getByTestId('confirm-dialog');
+    await expect(confirmDialog).toBeVisible();
+    await expect(confirmDialog).toContainText('Tắt xác minh tài khoản?');
+    await expect(page.getByTestId('confirm-dialog-cancel')).toBeFocused();
+
+    // Bấm Huỷ -> vẫn giữ true
+    await page.getByTestId('confirm-dialog-cancel').click();
+    await expect(confirmDialog).toBeHidden();
+    await expect(onlineCb).toBeChecked();
+
+    // Bỏ tick lại và bấm Đồng ý -> đổi thành false rồi Lưu
+    await onlineCb.click();
+    await expect(confirmDialog).toBeVisible();
+    await page.getByTestId('confirm-dialog-ok').click();
+    await expect(onlineCb).not.toBeChecked();
+    await page.getByTestId('props-save-btn').click();
+
+    // 2. Trang server hiện khung cảnh báo màu vàng + nút Tìm plugin AuthMe (Paper) + thu gọn được
+    const warnBanner = page.getByTestId('offline-mode-warning');
+    await expect(warnBanner).toBeVisible();
+    await expect(warnBanner).toHaveAttribute('data-playit', 'false');
+    await expect(warnBanner).toHaveClass(/border-amber-500/);
+    await expect(page.getByTestId('offline-find-authme-btn')).toBeVisible();
+
+    const propsAfterDisable = fs.readFileSync(path.join(serverDir, 'server.properties'), 'utf8');
+    expect(propsAfterDisable).toContain('online-mode=false');
+
+    // Thu gọn 1 dòng rồi mở lại
+    await page.getByTestId('offline-warning-toggle').click();
+    await expect(page.getByTestId('offline-reenable-btn')).toBeHidden();
+    await page.getByTestId('offline-warning-toggle').click();
+    await expect(page.getByTestId('offline-reenable-btn')).toBeVisible();
+
+    // 3. Tab Người chơi hiện dòng cảnh báo dưới danh sách OP khi online-mode=false
+    await page.getByTestId('tab-players').click();
+    await expect(page.getByTestId('players-offline-op-warning')).toBeVisible();
+    await expect(page.getByTestId('players-offline-op-warning')).toContainText('tắt xác minh tài khoản');
+
+    // 4. Giả lập bật playit -> cảnh báo đổi sang màu đỏ và thêm câu mở ra Internet qua playit
+    await ctx.app.evaluate(({ ipcMain }) => {
+      ipcMain.removeHandler('playit:status');
+      ipcMain.handle('playit:status', async () => ({
+        ok: true,
+        data: {
+          bundled: true,
+          linked: true,
+          ownedByPanel: true,
+          claim: null,
+          enabled: true,
+          serverRunning: false,
+          agentRunning: false,
+          accountStatus: 'verified',
+          tunnel: null,
+          error: null,
+        },
+      }));
+    });
+    await page.reload();
+    await page.locator('[data-testid="server-card"][data-server-id="paper-offline-warn"]').click();
+    await expect(warnBanner).toBeVisible();
+    await expect(warnBanner).toHaveAttribute('data-playit', 'true');
+    await expect(warnBanner).toHaveClass(/border-rose-500/);
+    await expect(warnBanner).toContainText('Server đang mở ra Internet qua playit');
+
+    // 5. Bấm "Bật lại xác minh tài khoản" -> ghi online-mode=true & ẩn cảnh báo & hiện nhắc restart
+    await page.getByTestId('offline-reenable-btn').click();
+    await expect(warnBanner).toBeHidden();
+    await expect(page.getByTestId('offline-reenabled-notice')).toBeVisible();
+    const propsAfterReenable = fs.readFileSync(path.join(serverDir, 'server.properties'), 'utf8');
+    expect(propsAfterReenable).toContain('online-mode=true');
+  });
 });

@@ -570,9 +570,11 @@ export function registerIpcHandlers(getWindow: () => BrowserWindow | null): void
   });
 
   // ==================== SERVER.PROPERTIES ====================
-  handle('properties:get', (serverId: unknown) => ({ properties: getServerProperties(String(serverId)) }));
-  handle('properties:save', (serverId: unknown, updates: unknown) => ({
-    properties: saveServerProperties(String(serverId), (updates || {}) as Record<string, string>),
+  handle('properties:get', async (serverId: unknown) => ({
+    properties: await getServerProperties(String(serverId)),
+  }));
+  handle('properties:save', async (serverId: unknown, updates: unknown) => ({
+    properties: await saveServerProperties(String(serverId), (updates || {}) as Record<string, string>),
   }));
 
   // ==================== FILE MANAGER ====================

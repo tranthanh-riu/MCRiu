@@ -285,7 +285,15 @@ function PlayitRow({
 }
 
 /** Khung "Cách vào server": địa chỉ cho từng trường hợp (cùng máy / cùng wifi / VPN / Internet) */
-export function JoinInfoCard({ port, serverId }: { port: number; serverId: string }) {
+export function JoinInfoCard({
+  port,
+  serverId,
+  onPlayitEnabledChange,
+}: {
+  port: number;
+  serverId: string;
+  onPlayitEnabledChange?: (enabled: boolean) => void;
+}) {
   const { t, tr } = useI18n();
   const [addresses, setAddresses] = useState<LocalAddress[] | null>(null);
   const [publicIp, setPublicIp] = useState<string | null>(null);
@@ -374,7 +382,13 @@ export function JoinInfoCard({ port, serverId }: { port: number; serverId: strin
           playitFlash ? 'rounded-xl bg-emerald-500/[0.08] px-2 ring-2 ring-emerald-400/80' : ''
         }`}
       >
-        <PlayitRow serverId={serverId} onEnabledChange={setPlayitEnabled} />
+        <PlayitRow
+          serverId={serverId}
+          onEnabledChange={(en) => {
+            setPlayitEnabled(en);
+            onPlayitEnabledChange?.(en);
+          }}
+        />
       </div>
 
       <Row

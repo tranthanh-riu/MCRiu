@@ -8,6 +8,7 @@ interface PlayersState {
   serverRunning: boolean;
   onlinePlayers: string[];
   maxPlayers: number;
+  onlineMode?: boolean;
   whitelistEnabled: boolean;
   whitelist: Array<{ uuid: string; name: string }>;
   ops: Array<{ uuid: string; name: string; level: number }>;
@@ -331,6 +332,16 @@ export function PlayersManager({ server }: { server: ServerSummary }) {
               })
             )}
           </div>
+
+          {state.onlineMode === false && (
+            <div
+              data-testid="players-offline-op-warning"
+              className="flex items-start gap-1.5 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200"
+            >
+              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" />
+              <span>{t('players.offlineOpWarning')}</span>
+            </div>
+          )}
         </div>
 
         {/* Banned Players */}

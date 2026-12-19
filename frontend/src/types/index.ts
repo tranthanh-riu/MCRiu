@@ -12,11 +12,6 @@ export interface ServerCapabilities {
   backup: 'remote-archive' | 'file-by-file' | false;
 }
 
-export interface AuthUser {
-  id: number;
-  username: string;
-}
-
 export interface ServerMetrics {
   cpuPercent: number;
   memoryMb: number;
@@ -85,16 +80,6 @@ export interface JavaDownloadStatus {
   status: 'downloading' | 'extracting' | 'done' | 'error';
   progress: number;
   message: string;
-}
-
-export interface SystemInfo {
-  platform: string;
-  arch: string;
-  totalMemoryMb: number;
-  freeMemoryMb: number;
-  cpuCount: number;
-  bindHost: string;
-  panelPort: number;
 }
 
 export type WsEvent =

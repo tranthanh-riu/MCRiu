@@ -3,12 +3,17 @@ import {
   Activity,
   AlertTriangle,
   ArrowLeft,
+  ChevronDown,
+  ChevronUp,
   Cpu,
   HardDrive,
   Info,
   Play,
   RotateCw,
   Save,
+  Search,
+  ShieldAlert,
+  ShieldCheck,
   Skull,
   Square,
   Trash2,
@@ -66,6 +71,12 @@ export function ServerDetailPage({ serverId, onBack, onDeleted, onOpenJavaManage
   } | null>(null);
   const [pluginErrors, setPluginErrors] = useState<PluginRuntimeError[]>([]);
   const [paperBehindReleases, setPaperBehindReleases] = useState<number | null>(null);
+  const [onlineMode, setOnlineMode] = useState<boolean | null>(null);
+  const [playitEnabled, setPlayitEnabled] = useState(false);
+  const [offlineCollapsed, setOfflineCollapsed] = useState(false);
+  const [offlineActionMsg, setOfflineActionMsg] = useState<string | null>(null);
+  const [offlineBusy, setOfflineBusy] = useState(false);
+  const [addonsInitialSearch, setAddonsInitialSearch] = useState<string>('');
   const [showEula, setShowEula] = useState(false);
   const [showBackupPrompt, setShowBackupPrompt] = useState(false);
   const [showDeleteModal, setShowDeleteModal] = useState(false);
@@ -130,6 +141,12 @@ export function ServerDetailPage({ serverId, onBack, onDeleted, onOpenJavaManage
         }
       })
       .catch(() => {});
+    ipc<{ properties: Record<string, string> }>('properties:get', serverId)
+      .then((res) => setOnlineMode(res.properties['online-mode'] !== 'false'))
+      .catch(() => setOnlineMode(null));
+    ipc<{ enabled?: boolean }>('playit:status', serverId)
+      .then((st) => setPlayitEnabled(Boolean(st?.enabled)))
+      .catch(() => setPlayitEnabled(false));
   }, [serverId]);
 
   useEffect(() => {
@@ -234,6 +251,23 @@ export function ServerDetailPage({ serverId, onBack, onDeleted, onOpenJavaManage
       }
     } finally {
       setActionBusy(false);
+    }
+  };
+
+  const handleReenableOnlineMode = async () => {
+    setOfflineBusy(true);
+    setError(null);
+    setOfflineActionMsg(null);
+    try {
+      const current = await ipc<{ properties: Record<string, string> }>('properties:get', serverId);
+      const nextProps = { ...current.properties, 'online-mode': 'true' };
+      await ipc('properties:save', serverId, nextProps);
+      setOnlineMode(true);
+      setOfflineActionMsg(t('server.offlineReenabledMsg'));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setOfflineBusy(false);
     }
   };
 
@@ -484,6 +518,100 @@ export function ServerDetailPage({ serverId, onBack, onDeleted, onOpenJavaManage
         </div>
       )}
 
+      {offlineActionMsg && (
+        <div
+          data-testid="offline-reenabled-notice"
+          className="flex items-center justify-between gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-2.5 text-xs text-emerald-200"
+        >
+          <div className="flex items-center gap-2">
+            <ShieldCheck className="h-4 w-4 shrink-0 text-emerald-400" />
+            <span>{offlineActionMsg}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setOfflineActionMsg(null)}
+            className="text-emerald-300/80 hover:text-emerald-200"
+          >
+            {t('common.close')}
+          </button>
+        </div>
+      )}
+
+      {onlineMode === false && (
+        <div
+          data-testid="offline-mode-warning"
+          data-playit={playitEnabled ? 'true' : 'false'}
+          className={`rounded-2xl border px-4 py-3 text-xs transition-colors ${
+            playitEnabled
+              ? 'border-rose-500/40 bg-rose-500/10 text-rose-200'
+              : 'border-amber-500/35 bg-amber-500/10 text-amber-200'
+          }`}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 font-semibold">
+              <ShieldAlert className={`h-4 w-4 shrink-0 ${playitEnabled ? 'text-rose-400' : 'text-amber-400'}`} />
+              <span>{t('server.offlineWarnTitle')}</span>
+              {playitEnabled && (
+                <span className="rounded-md bg-rose-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-rose-200 ring-1 ring-rose-500/40">
+                  {t('server.offlineWarnPlayit')}
+                </span>
+              )}
+            </div>
+            <button
+              type="button"
+              data-testid="offline-warning-toggle"
+              onClick={() => setOfflineCollapsed((c) => !c)}
+              className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] opacity-80 hover:bg-white/[0.06] hover:opacity-100 whitespace-nowrap"
+            >
+              {offlineCollapsed ? (
+                <>
+                  {t('server.offlineExpand')} <ChevronDown className="h-3.5 w-3.5" />
+                </>
+              ) : (
+                <>
+                  {t('server.offlineCollapse')} <ChevronUp className="h-3.5 w-3.5" />
+                </>
+              )}
+            </button>
+          </div>
+
+          {!offlineCollapsed && (
+            <div className="mt-2.5 space-y-2.5 pl-6">
+              <p className="leading-relaxed opacity-90">
+                {t('server.offlineWarnBody')}
+                {playitEnabled ? ` ${t('server.offlineWarnPlayit')}` : ''}
+              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  data-testid="offline-reenable-btn"
+                  disabled={offlineBusy}
+                  onClick={handleReenableOnlineMode}
+                  className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-xl bg-emerald-500 px-3 text-xs font-semibold text-emerald-950 hover:bg-emerald-400 disabled:opacity-50"
+                >
+                  <ShieldCheck className="h-3.5 w-3.5" />
+                  {t('server.offlineReenable')}
+                </button>
+                {(server.type === 'paper' || server.type === 'purpur') && (
+                  <button
+                    type="button"
+                    data-testid="offline-find-authme-btn"
+                    onClick={() => {
+                      setAddonsInitialSearch('AuthMe');
+                      setActiveTab('addons');
+                    }}
+                    className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-xl border border-white/[0.12] bg-white/[0.05] px-3 text-xs font-medium text-white hover:bg-white/[0.1]"
+                  >
+                    <Search className="h-3.5 w-3.5" />
+                    {t('server.offlineFindAuthMe')}
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Live Metrics */}
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-4">
@@ -530,7 +658,9 @@ export function ServerDetailPage({ serverId, onBack, onDeleted, onOpenJavaManage
         </div>
       </div>
 
-      {!isRemote && <JoinInfoCard port={server.port} serverId={server.id} />}
+      {!isRemote && (
+        <JoinInfoCard port={server.port} serverId={server.id} onPlayitEnabledChange={setPlayitEnabled} />
+      )}
 
       {/* Tabs */}
       <div className="flex flex-wrap items-center gap-1 border-b border-slate-800">
@@ -570,7 +700,13 @@ export function ServerDetailPage({ serverId, onBack, onDeleted, onOpenJavaManage
         />
       ) : activeTab === 'addons' ? (
         <Suspense fallback={<div className="py-10 text-center text-sm text-slate-400">{t('server.loadingTab')}</div>}>
-          <AddonsManager server={server} pluginErrors={pluginErrors} onRestartServer={() => runAction('restart')} />
+          <AddonsManager
+            server={server}
+            pluginErrors={pluginErrors}
+            onRestartServer={() => runAction('restart')}
+            initialSearch={addonsInitialSearch}
+            onConsumedInitialSearch={() => setAddonsInitialSearch('')}
+          />
         </Suspense>
       ) : activeTab === 'worlds' ? (
         <Suspense fallback={<div className="py-10 text-center text-sm text-slate-400">{t('server.loadingTab')}</div>}>
@@ -579,7 +715,13 @@ export function ServerDetailPage({ serverId, onBack, onDeleted, onOpenJavaManage
       ) : activeTab === 'players' ? (
         <PlayersManager server={server} />
       ) : activeTab === 'properties' ? (
-        <PropertiesEditor server={server} />
+        <PropertiesEditor
+          server={server}
+          onSaved={(savedProps) => {
+            setOnlineMode(savedProps['online-mode'] !== 'false');
+            setOfflineActionMsg(null);
+          }}
+        />
       ) : activeTab === 'files' ? (
         <Suspense fallback={<div className="py-10 text-center text-sm text-slate-400">{t('server.loadingTab')}</div>}>
           <FileManager server={server} />

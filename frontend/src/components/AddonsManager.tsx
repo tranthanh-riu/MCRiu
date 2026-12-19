@@ -165,9 +165,17 @@ interface AddonsManagerProps {
   server: ServerSummary;
   pluginErrors?: PluginRuntimeError[];
   onRestartServer: () => void;
+  initialSearch?: string;
+  onConsumedInitialSearch?: () => void;
 }
 
-export function AddonsManager({ server, pluginErrors = [], onRestartServer }: AddonsManagerProps) {
+export function AddonsManager({
+  server,
+  pluginErrors = [],
+  onRestartServer,
+  initialSearch,
+  onConsumedInitialSearch,
+}: AddonsManagerProps) {
   const { lang, t, tr } = useI18n();
   const confirm = useConfirm();
   const locale = lang === 'en' ? 'en-US' : 'vi-VN';
@@ -264,12 +272,12 @@ export function AddonsManager({ server, pluginErrors = [], onRestartServer }: Ad
     }
   };
 
-  const runSearch = async () => {
+  const runSearch = async (queryOverride?: string) => {
     if (isVanilla) return;
     setSearching(true);
     try {
       const data = await ipc<{ items: SearchResultItem[]; curseforgeEnabled: boolean }>('addons:search', server.id, {
-        query: searchQuery,
+        query: queryOverride ?? searchQuery,
         source: searchSource,
         category: searchCategory,
         sort: searchSort,
@@ -283,6 +291,14 @@ export function AddonsManager({ server, pluginErrors = [], onRestartServer }: Ad
       setSearching(false);
     }
   };
+
+  useEffect(() => {
+    if (!initialSearch || isVanilla) return;
+    setSubTab('browse');
+    setSearchQuery(initialSearch);
+    void runSearch(initialSearch);
+    onConsumedInitialSearch?.();
+  }, [initialSearch, isVanilla]);
 
   useEffect(() => {
     loadInstalled();
@@ -1378,7 +1394,7 @@ export function AddonsManager({ server, pluginErrors = [], onRestartServer }: Ad
               <option value="relevance">{t('addons.sortRelevance')}</option>
             </select>
             <button
-              onClick={runSearch}
+              onClick={() => void runSearch()}
               disabled={searching}
               className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-500"
             >

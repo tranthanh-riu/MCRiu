@@ -27,6 +27,7 @@ export interface PlayersState {
   serverRunning: boolean;
   onlinePlayers: string[];
   maxPlayers: number;
+  onlineMode: boolean;
   whitelistEnabled: boolean;
   whitelist: WhitelistEntry[];
   ops: OpEntry[];
@@ -73,6 +74,7 @@ export async function getPlayersState(serverId: string): Promise<PlayersState> {
     serverRunning: srv.status === 'running',
     onlinePlayers: srv.metrics.players || [],
     maxPlayers: srv.metrics.maxPlayers || Number(props['max-players'] || 20),
+    onlineMode: props['online-mode'] !== 'false',
     whitelistEnabled: props['white-list'] === 'true',
     whitelist: await readJsonArrayViaAdapter<WhitelistEntry>(serverId, 'whitelist.json'),
     ops: await readJsonArrayViaAdapter<OpEntry>(serverId, 'ops.json'),

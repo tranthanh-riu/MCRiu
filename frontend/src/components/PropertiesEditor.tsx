@@ -3,6 +3,7 @@ import { Save, Search, Sliders } from 'lucide-react';
 import { ipc } from '../api/client';
 import type { ServerSummary } from '../types';
 import { useT, type MessageKey } from '../i18n';
+import { useConfirm } from './ConfirmDialog';
 
 interface PropFieldDef {
   key: string;
@@ -59,8 +60,15 @@ const PROPERTY_FIELDS: PropFieldDef[] = [
   { key: 'level-seed', labelKey: 'props.levelSeed.label', descKey: 'props.levelSeed.desc', type: 'text', defaultVal: '' },
 ];
 
-export function PropertiesEditor({ server }: { server: ServerSummary }) {
+export function PropertiesEditor({
+  server,
+  onSaved,
+}: {
+  server: ServerSummary;
+  onSaved?: (properties: Record<string, string>) => void;
+}) {
   const t = useT();
+  const confirm = useConfirm();
   const [props, setProps] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -87,6 +95,7 @@ export function PropertiesEditor({ server }: { server: ServerSummary }) {
     try {
       const res = await ipc<{ properties: Record<string, string> }>('properties:save', server.id, props);
       setProps(res.properties);
+      onSaved?.(res.properties);
       setMsg(t('props.saved'));
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
@@ -136,6 +145,7 @@ export function PropertiesEditor({ server }: { server: ServerSummary }) {
           </div>
           <button
             type="submit"
+            data-testid="props-save-btn"
             disabled={saving}
             className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
           >
@@ -161,8 +171,21 @@ export function PropertiesEditor({ server }: { server: ServerSummary }) {
                 {field.type === 'boolean' && (
                   <input
                     type="checkbox"
+                    data-testid={`prop-checkbox-${field.key}`}
                     checked={val === 'true'}
-                    onChange={(e) => setVal(field.key, e.target.checked ? 'true' : 'false')}
+                    onChange={async (e) => {
+                      const nextChecked = e.target.checked;
+                      if (field.key === 'online-mode' && val === 'true' && !nextChecked) {
+                        const ok = await confirm({
+                          title: t('props.offlineConfirmTitle'),
+                          message: t('props.offlineConfirmBody'),
+                          danger: true,
+                          defaultFocus: 'cancel',
+                        });
+                        if (!ok) return;
+                      }
+                      setVal(field.key, nextChecked ? 'true' : 'false');
+                    }}
                     className="mt-1 h-5 w-5 rounded border-slate-600 bg-slate-950 text-emerald-500"
                   />
                 )}
