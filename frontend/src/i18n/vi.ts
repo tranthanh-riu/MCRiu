@@ -4,7 +4,7 @@
  * Tham số dạng {ten} sẽ được thay khi gọi t('khoa', { ten: ... }).
  */
 export const vi = {
-  'app.title': 'MCRiu — Quản lý Server Minecraft',
+  'app.title': 'MC RIU — Quản lý Server Minecraft',
 
   // ---- Chung ----
   'common.cancel': 'Hủy',
@@ -30,7 +30,7 @@ export const vi = {
   'nav.quit': 'Thoát hẳn app',
 
   // ---- Hộp thoại thoát ----
-  'quit.title': 'Thoát hẳn MCRiu?',
+  'quit.title': 'Thoát hẳn MC RIU?',
   'quit.checking': 'Đang kiểm tra server…',
   'quit.running':
     'Có {count} server đang chạy. App sẽ dừng an toàn (lưu world) rồi mới thoát, có thể mất vài chục giây. Người chơi đang online sẽ bị ngắt kết nối.',
@@ -80,7 +80,7 @@ export const vi = {
   'dash.inPlace': 'Dùng tại chỗ: {path}',
 
   // ---- Cài đặt ----
-  'settings.title': 'Cài đặt MCRiu',
+  'settings.title': 'Cài đặt MC RIU',
   'settings.subtitle': 'Ngôn ngữ, khay hệ thống, thư mục dữ liệu và kết nối CurseForge.',
   'settings.saved': 'Đã lưu cài đặt! (Nếu vừa đổi tăng tốc phần cứng, hãy khởi động lại app để áp dụng.)',
   'settings.language': 'Ngôn ngữ',
@@ -105,12 +105,12 @@ export const vi = {
   'shortcut.desktop': 'Lối tắt ngoài Desktop',
   'shortcut.desktopDesc': 'Nhấp đúp biểu tượng khối cỏ ngoài màn hình để mở app.',
   'shortcut.startMenu': 'Trong Start menu',
-  'shortcut.startMenuDesc': 'Bấm phím Windows rồi gõ "MCRiu" để mở. Nhấp chuột phải vào đó để ghim lên taskbar.',
+  'shortcut.startMenuDesc': 'Bấm phím Windows rồi gõ "MC RIU" để mở. Nhấp chuột phải vào đó để ghim lên taskbar.',
   'shortcut.exists': 'Đã có',
   'shortcut.create': 'Tạo lối tắt',
   'shortcut.recreate': 'Tạo lại',
   'shortcut.createdDesktop': 'Đã tạo lối tắt ngoài màn hình Desktop.',
-  'shortcut.createdStartMenu': 'Đã thêm MCRiu vào Start menu.',
+  'shortcut.createdStartMenu': 'Đã thêm MC RIU vào Start menu.',
 
   // ---- Cách vào server ----
   'join.title': 'Cách vào server',
@@ -170,7 +170,7 @@ export const vi = {
   'playit.measure': 'Đo lại',
   'playit.unlink': 'Bỏ liên kết playit trên máy này',
   'playit.unlinkConfirm': 'Bỏ liên kết playit? Địa chỉ hiện tại sẽ ngừng hoạt động, lần sau bật lại sẽ phải liên kết lại.',
-  'playit.notBundled': 'Bản này chưa kèm playit. Hãy cài MCRiu bằng bộ cài đầy đủ.',
+  'playit.notBundled': 'Bản này chưa kèm playit. Hãy cài MC RIU bằng bộ cài đầy đủ.',
   'playit.agentOn': 'playit đang chạy',
 
   // ---- Cập nhật ----
@@ -190,7 +190,7 @@ export const vi = {
   'update.notes': 'Có gì mới',
   'update.confirmTitle': 'Dừng server để cài bản cập nhật?',
   'update.confirmRunning':
-    'Hiện có {count} server đang chạy. MCRiu sẽ dừng an toàn (lưu world) rồi tự cài bản mới và mở lại. Bạn muốn tiếp tục không?',
+    'Hiện có {count} server đang chạy. MC RIU sẽ dừng an toàn (lưu world) rồi tự cài bản mới và mở lại. Bạn muốn tiếp tục không?',
   'update.confirmOk': 'Dừng server & Cài ngay',
 
   // ---- Mã lỗi backend ----
@@ -290,10 +290,10 @@ export const vi = {
   'server.saveChanges': 'Lưu thay đổi',
   'server.backupPromptTitle': 'Tạo bản backup trước khi chạy?',
   'server.backupPromptBody':
-    'Đây là lần đầu tiên bạn chạy server nhập từ ngoài ({name}) bằng MCRiu. Khuyên dùng tạo một bản backup nhanh để đảm bảo an toàn cho world cũ.',
+    'Đây là lần đầu tiên bạn chạy server nhập từ ngoài ({name}) bằng MC RIU. Khuyên dùng tạo một bản backup nhanh để đảm bảo an toàn cho world cũ.',
   'server.backupPromptSkip': 'Bỏ qua, chạy luôn',
   'server.backupPromptOk': 'Tạo backup & Khởi động (Khuyên dùng)',
-  'server.removeTitle': 'Gỡ server khỏi MCRiu',
+  'server.removeTitle': 'Gỡ server khỏi MC RIU',
   'server.removeInPlaceDesc': 'Server {name} đang dùng thư mục tại chỗ:',
   'server.removeKeepNote': 'Mặc định chỉ {bold}, toàn bộ file và world gốc của bạn vẫn được giữ nguyên.',
   'server.removeKeepBold': 'gỡ khỏi danh sách app',
@@ -314,7 +314,7 @@ export const vi = {
   'java.mc21': 'MC 1.20.5 – 1.21',
   'java.mc17': 'MC 1.17 – 1.20.4',
   'java.mc8': 'MC 1.16.5 trở xuống',
-  'java.uninstallConfirm': 'Gỡ bỏ Java {major} ({raw}) do MCRiu tự tải ({size})?',
+  'java.uninstallConfirm': 'Gỡ bỏ Java {major} ({raw}) do MC RIU tự tải ({size})?',
   'java.notFound': 'Chưa có',
   'java.downloadWhenNeeded': 'Tải khi cần dùng',
   'java.ready': 'Sẵn sàng',
@@ -506,7 +506,7 @@ export const vi = {
   'import.inPlaceTitle': 'Dùng tại chỗ (Mặc định)',
   'import.inPlaceDesc': 'Giữ nguyên thư mục gốc, không sao chép. Phù hợp server có world dung lượng lớn.',
   'import.copyTitle': 'Sao chép vào app',
-  'import.copyDesc': 'Sao chép toàn bộ vào thư mục quản lý của MCRiu (giữ nguyên thư mục cũ làm bản gốc).',
+  'import.copyDesc': 'Sao chép toàn bộ vào thư mục quản lý của MC RIU (giữ nguyên thư mục cũ làm bản gốc).',
   'import.adding': 'Đang thêm...',
   'import.submit': 'Xác nhận thêm server',
 

@@ -6,7 +6,7 @@
 module.exports = {
   appId: 'com.mcriu.desktop',
   productName: 'MCRiu',
-  copyright: 'Copyright © 2026 MCRiu',
+  copyright: 'Copyright © 2026 MC RIU',
   asar: true,
   directories: {
     output: 'release',
@@ -53,7 +53,7 @@ module.exports = {
     allowToChangeInstallationDirectory: true,
     createDesktopShortcut: true,
     createStartMenuShortcut: true,
-    shortcutName: 'MCRiu',
+    shortcutName: 'MC RIU',
     artifactName: 'MCRiu-Setup-${version}.${ext}',
   },
   linux: {

@@ -124,7 +124,7 @@ test.describe('A2 (IP Warning) & B6 (i18n VI/EN)', () => {
 
       // Chuyển sang English
       await page.getByTestId('lang-en').click();
-      await expect(page.getByRole('heading', { name: 'MCRiu settings' })).toBeVisible();
+      await expect(page.getByRole('heading', { name: 'MC RIU settings' })).toBeVisible();
       await expect(page.getByTestId('update-card')).toContainText('App updates');
       await expect(page.getByRole('button', { name: 'Servers' }).first()).toBeVisible();
       await expect(page.getByRole('button', { name: 'Quit app' }).first()).toBeVisible();
@@ -137,7 +137,7 @@ test.describe('A2 (IP Warning) & B6 (i18n VI/EN)', () => {
         .poll(async () => {
           return app.evaluate(() => (globalThis as Record<string, unknown>).__mcriuTrayState);
         })
-        .toMatchObject({ lang: 'en', openLabel: 'Open MCRiu' });
+        .toMatchObject({ lang: 'en', openLabel: 'Open MC RIU' });
 
       // Kiểm tra Dashboard tiếng Anh + chụp ảnh
       await page.getByRole('button', { name: 'Servers' }).first().click();
@@ -166,17 +166,17 @@ test.describe('A2 (IP Warning) & B6 (i18n VI/EN)', () => {
         .poll(async () => {
           return app.evaluate(() => (globalThis as Record<string, unknown>).__mcriuTrayState);
         })
-        .toMatchObject({ lang: 'en', openLabel: 'Open MCRiu' });
+        .toMatchObject({ lang: 'en', openLabel: 'Open MC RIU' });
 
       // Đổi lại Tiếng Việt -> giao diện & menu khay đổi về Tiếng Việt
       await page.getByRole('button', { name: 'Settings' }).first().click();
       await page.getByTestId('lang-vi').click();
-      await expect(page.getByRole('heading', { name: 'Cài đặt MCRiu' })).toBeVisible();
+      await expect(page.getByRole('heading', { name: 'Cài đặt MC RIU' })).toBeVisible();
       await expect
         .poll(async () => {
           return app.evaluate(() => (globalThis as Record<string, unknown>).__mcriuTrayState);
         })
-        .toMatchObject({ lang: 'vi', openLabel: 'Mở MCRiu' });
+        .toMatchObject({ lang: 'vi', openLabel: 'Mở MC RIU' });
 
       await app.close();
     } finally {

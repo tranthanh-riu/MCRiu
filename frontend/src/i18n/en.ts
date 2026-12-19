@@ -2,7 +2,7 @@ import type { MessageKey } from './vi';
 
 /** English. Must contain exactly the same keys as vi.ts (TypeScript enforces this). */
 export const en: Record<MessageKey, string> = {
-  'app.title': 'MCRiu — Minecraft Server Manager',
+  'app.title': 'MC RIU — Minecraft Server Manager',
 
   // ---- Common ----
   'common.cancel': 'Cancel',
@@ -28,7 +28,7 @@ export const en: Record<MessageKey, string> = {
   'nav.quit': 'Quit app',
 
   // ---- Quit dialog ----
-  'quit.title': 'Quit MCRiu?',
+  'quit.title': 'Quit MC RIU?',
   'quit.checking': 'Checking servers…',
   'quit.running':
     '{count} server(s) are running. The app will stop them safely (saving worlds) before quitting, which can take a few seconds. Online players will be disconnected.',
@@ -78,7 +78,7 @@ export const en: Record<MessageKey, string> = {
   'dash.inPlace': 'Used in place: {path}',
 
   // ---- Settings ----
-  'settings.title': 'MCRiu settings',
+  'settings.title': 'MC RIU settings',
   'settings.subtitle': 'Language, system tray, data folder and CurseForge connection.',
   'settings.saved': 'Settings saved! (If you changed hardware acceleration, restart the app to apply it.)',
   'settings.language': 'Language',
@@ -103,12 +103,12 @@ export const en: Record<MessageKey, string> = {
   'shortcut.desktop': 'Desktop shortcut',
   'shortcut.desktopDesc': 'Double-click the grass block icon on your desktop to open the app.',
   'shortcut.startMenu': 'Start menu',
-  'shortcut.startMenuDesc': 'Press the Windows key and type "MCRiu" to open it. Right-click it to pin it to the taskbar.',
+  'shortcut.startMenuDesc': 'Press the Windows key and type "MC RIU" to open it. Right-click it to pin it to the taskbar.',
   'shortcut.exists': 'Exists',
   'shortcut.create': 'Create shortcut',
   'shortcut.recreate': 'Recreate',
   'shortcut.createdDesktop': 'Desktop shortcut created.',
-  'shortcut.createdStartMenu': 'MCRiu added to the Start menu.',
+  'shortcut.createdStartMenu': 'MC RIU added to the Start menu.',
 
   // ---- How to join ----
   'join.title': 'How to join',
@@ -167,7 +167,7 @@ export const en: Record<MessageKey, string> = {
   'playit.measure': 'Measure again',
   'playit.unlink': 'Unlink playit on this PC',
   'playit.unlinkConfirm': 'Unlink playit? The current address will stop working and you will need to link again next time.',
-  'playit.notBundled': 'This build does not include playit. Please install MCRiu with the full installer.',
+  'playit.notBundled': 'This build does not include playit. Please install MC RIU with the full installer.',
   'playit.agentOn': 'playit is running',
 
   // ---- Updates ----
@@ -187,7 +187,7 @@ export const en: Record<MessageKey, string> = {
   'update.notes': "What's new",
   'update.confirmTitle': 'Stop running servers to update?',
   'update.confirmRunning':
-    '{count} server(s) are currently running. MCRiu will stop them safely (saving worlds), install the update, and reopen. Continue?',
+    '{count} server(s) are currently running. MC RIU will stop them safely (saving worlds), install the update, and reopen. Continue?',
   'update.confirmOk': 'Stop servers & Install',
 
   // ---- Backend error codes ----
@@ -287,10 +287,10 @@ export const en: Record<MessageKey, string> = {
   'server.saveChanges': 'Save changes',
   'server.backupPromptTitle': 'Create a backup before starting?',
   'server.backupPromptBody':
-    'This is the first time you are starting the imported server ({name}) with MCRiu. Creating a quick backup is recommended to keep your existing world safe.',
+    'This is the first time you are starting the imported server ({name}) with MC RIU. Creating a quick backup is recommended to keep your existing world safe.',
   'server.backupPromptSkip': 'Skip & Start now',
   'server.backupPromptOk': 'Backup & Start (Recommended)',
-  'server.removeTitle': 'Remove server from MCRiu',
+  'server.removeTitle': 'Remove server from MC RIU',
   'server.removeInPlaceDesc': 'Server {name} uses an in-place folder:',
   'server.removeKeepNote': 'By default this only {bold}; all original files and worlds stay untouched.',
   'server.removeKeepBold': 'removes it from the app list',
@@ -311,7 +311,7 @@ export const en: Record<MessageKey, string> = {
   'java.mc21': 'MC 1.20.5 – 1.21',
   'java.mc17': 'MC 1.17 – 1.20.4',
   'java.mc8': 'MC 1.16.5 and older',
-  'java.uninstallConfirm': 'Remove Java {major} ({raw}) downloaded by MCRiu ({size})?',
+  'java.uninstallConfirm': 'Remove Java {major} ({raw}) downloaded by MC RIU ({size})?',
   'java.notFound': 'Not installed',
   'java.downloadWhenNeeded': 'Download when needed',
   'java.ready': 'Ready',
@@ -503,7 +503,7 @@ export const en: Record<MessageKey, string> = {
   'import.inPlaceTitle': 'Use in place (Default)',
   'import.inPlaceDesc': 'Keep the original folder without copying. Best for servers with large worlds.',
   'import.copyTitle': 'Copy into app',
-  'import.copyDesc': 'Copy everything into MCRiu managed storage (original folder stays untouched).',
+  'import.copyDesc': 'Copy everything into MC RIU managed storage (original folder stays untouched).',
   'import.adding': 'Adding...',
   'import.submit': 'Confirm import',
 

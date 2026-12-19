@@ -1,6 +1,6 @@
-# MCRiu — Ứng dụng Desktop Quản lý Server Minecraft Java Edition
+# MC RIU — Ứng dụng Desktop Quản lý Server Minecraft Java Edition
 
-**MCRiu** là ứng dụng desktop gọn nhẹ giúp bạn tạo và quản lý server Minecraft Java Edition ngay trên máy tính Windows 11 hoặc Linux — **không cần cài Node.js hay Java**, không phải gõ lệnh phức tạp.
+**MC RIU** là ứng dụng desktop gọn nhẹ giúp bạn tạo và quản lý server Minecraft Java Edition ngay trên máy tính Windows 11 hoặc Linux — **không cần cài Node.js hay Java**, không phải gõ lệnh phức tạp.
 
 ## Tính năng chính
 - **Tạo & điều khiển server**: Hỗ trợ **Vanilla, Paper, Purpur, Fabric, Forge, NeoForge**; tự tải file server kèm kiểm tra mã băm an toàn.
@@ -15,9 +15,9 @@
 
 ## Cài đặt & Sử dụng
 1. Vào mục [Releases](https://github.com/tranthanh-riu/MCRiu/releases) và tải file `MCRiu-Setup-x.y.z.exe` (Windows).
-2. Chạy file cài đặt rồi mở **MCRiu** từ Desktop hoặc Start Menu — **không cần cài Node.js hay Java**.
+2. Chạy file cài đặt rồi mở **MC RIU** từ Desktop hoặc Start Menu — **không cần cài Node.js hay Java**.
    > **Lưu ý khi cài lần đầu:** Vì app chưa ký chứng chỉ số (code signing), Windows SmartScreen có thể hiện bảng cảnh báo xanh *"Windows protected your PC"*. Bạn chỉ cần bấm **More info (Thông tin thêm) → Run anyway (Vẫn chạy)**. Các lần tự cập nhật về sau sẽ **không** bị cảnh báo này nữa.
-3. Toàn bộ dữ liệu (server, world, backup, Java tự tải) được lưu ở `%APPDATA%\MCRiu`, nên khi cập nhật phiên bản mới sẽ không bị mất dữ liệu. Người dùng bản cũ **MC Panel** khi cài MCRiu sẽ được tự động chuyển toàn bộ dữ liệu sang.
+3. Toàn bộ dữ liệu (server, world, backup, Java tự tải) được lưu ở `%APPDATA%\MCRiu`, nên khi cập nhật phiên bản mới sẽ không bị mất dữ liệu. Người dùng bản cũ **MC Panel** khi cài MC RIU sẽ được tự động chuyển toàn bộ dữ liệu sang.
 
 ---
 

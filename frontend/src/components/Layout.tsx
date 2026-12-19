@@ -135,7 +135,7 @@ export function Layout({ activeNav, onNavigate, onOpenJava, children }: LayoutPr
         <div className="flex items-center gap-3 px-5 pb-5 pt-6">
           <img src={logoUrl} alt="" draggable={false} className="h-10 w-10 shrink-0 drop-shadow-[0_6px_10px_rgba(85,181,42,0.35)]" />
           <div>
-            <div className="text-[15px] font-bold tracking-tight text-white">MCRiu</div>
+            <div className="text-[15px] font-bold tracking-tight text-white">MC RIU</div>
             <div className="text-xs text-slate-500">{t('nav.subtitle')}</div>
           </div>
         </div>
@@ -178,7 +178,7 @@ export function Layout({ activeNav, onNavigate, onOpenJava, children }: LayoutPr
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="flex items-center justify-between border-b border-white/[0.06] bg-slate-950/80 px-4 py-3 md:hidden">
           <button onClick={() => onNavigate('dashboard')} className="flex items-center gap-2.5 font-bold text-white">
-            <img src={logoUrl} alt="" draggable={false} className="h-7 w-7" /> MCRiu
+            <img src={logoUrl} alt="" draggable={false} className="h-7 w-7" /> MC RIU
           </button>
           <div className="flex items-center gap-1">
             <button onClick={onOpenJava} className="rounded-lg p-2 text-slate-400 hover:bg-white/5" title={t('nav.java')}>

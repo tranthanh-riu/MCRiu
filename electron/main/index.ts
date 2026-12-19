@@ -144,13 +144,13 @@ function findPlayitBinary(): string {
 type Lang = 'vi' | 'en';
 const MAIN_TEXT = {
   vi: {
-    windowTitle: 'MCRiu — Quản lý Server Minecraft',
-    trayTooltip: 'MCRiu — Quản lý Server Minecraft',
-    trayOpen: 'Mở MCRiu',
+    windowTitle: 'MC RIU — Quản lý Server Minecraft',
+    trayTooltip: 'MC RIU — Quản lý Server Minecraft',
+    trayOpen: 'Mở MC RIU',
     trayQuit: 'Thoát hoàn toàn (dừng mọi server)',
     updTitle: 'Có bản cập nhật mới',
-    updTrayBody: 'MCRiu phiên bản {version} đã sẵn sàng. Mở mục Cài đặt để cập nhật.',
-    updMessage: 'MCRiu phiên bản {version} đã sẵn sàng.',
+    updTrayBody: 'MC RIU phiên bản {version} đã sẵn sàng. Mở mục Cài đặt để cập nhật.',
+    updMessage: 'MC RIU phiên bản {version} đã sẵn sàng.',
     updDetail: 'Bạn có muốn tải bản cập nhật này ngay bây giờ không? Dữ liệu server và world của bạn sẽ được giữ nguyên.',
     updDownload: 'Tải về',
     later: 'Để sau',
@@ -160,13 +160,13 @@ const MAIN_TEXT = {
     readyInstall: 'Cài ngay',
   },
   en: {
-    windowTitle: 'MCRiu — Minecraft Server Manager',
-    trayTooltip: 'MCRiu — Minecraft Server Manager',
-    trayOpen: 'Open MCRiu',
+    windowTitle: 'MC RIU — Minecraft Server Manager',
+    trayTooltip: 'MC RIU — Minecraft Server Manager',
+    trayOpen: 'Open MC RIU',
     trayQuit: 'Quit completely (stop all servers)',
     updTitle: 'Update available',
-    updTrayBody: 'MCRiu version {version} is available. Open Settings to update.',
-    updMessage: 'MCRiu version {version} is available.',
+    updTrayBody: 'MC RIU version {version} is available. Open Settings to update.',
+    updMessage: 'MC RIU version {version} is available.',
     updDetail: 'Do you want to download this update now? Your servers and worlds will be kept.',
     updDownload: 'Download',
     later: 'Later',
@@ -190,7 +190,7 @@ function mt(key: keyof (typeof MAIN_TEXT)['vi'], params: Record<string, string> 
 
 // ==================== Lối tắt (shortcut) ====================
 const APP_ID = 'com.mcriu.desktop'; // trùng appId trong electron-builder.config.cjs
-const SHORTCUT_NAME = 'MCRiu.lnk';
+const SHORTCUT_NAME = 'MC RIU.lnk';
 
 function shortcutPaths(where: 'desktop' | 'startMenu'): { user: string; allUsers: string } {
   if (where === 'desktop') {
@@ -227,7 +227,7 @@ function createShortcut(where: 'desktop' | 'startMenu'): void {
     cwd: path.dirname(process.execPath),
     icon: process.execPath,
     iconIndex: 0,
-    description: 'MCRiu — Quản lý Server Minecraft',
+    description: 'MC RIU — Quản lý Server Minecraft',
     appUserModelId: APP_ID,
   });
   if (!ok) throw new Error('Windows không cho tạo lối tắt ở: ' + target);
