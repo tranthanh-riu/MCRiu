@@ -10,6 +10,7 @@ import {
   cleanupOrphanTunnels,
   onServerDeleted,
   OWNED_MARKER,
+  setEnabled,
   unlink,
 } from '../backend/src/services/playit-service.js';
 
@@ -280,6 +281,172 @@ test('playit: unlink xoá các đường hầm MCRiu/MC Panel trước khi xoá 
 
     assert.deepEqual(deletedIds.sort(), ['t1', 't2']);
     assert.equal(fs.existsSync(env.playitDir), false);
+  } finally {
+    globalThis.fetch = origFetch;
+    env.cleanup();
+  }
+});
+
+test('playit: cleanupOrphanTunnels bỏ qua khi ensureTunnel đang chạy và không xoá đường hầm vừa tạo trong 5 phút', async () => {
+  const env = setupEnv();
+  const origFetch = globalThis.fetch;
+
+  try {
+    const store = readStore();
+    store.servers = [
+      {
+        id: 'srv-new',
+        name: 'NewWorld',
+        type: 'paper',
+        mcVersion: '1.21.4',
+        loaderVersion: null,
+        jarFile: 'server.jar',
+        minRamMb: 512,
+        maxRamMb: 1024,
+        port: 25565,
+        javaPath: null,
+        jvmArgs: '',
+        autoRestart: false,
+        eulaAccepted: true,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      },
+    ];
+    writeStore(store);
+
+    let releaseCreate!: () => void;
+    const createStarted = new Promise<void>((resolve) => {
+      const deletedIds: string[] = [];
+      let createdOnServer = false;
+
+      globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.endsWith('/tunnels/create')) {
+          createdOnServer = true;
+          resolve();
+          await new Promise<void>((r) => {
+            releaseCreate = r;
+          });
+          return makeJsonResponse({ status: 'success', data: { id: 'tun-brand-new' } });
+        }
+        if (url.endsWith('/tunnels/delete')) {
+          const b = JSON.parse(String(init?.body)) as { tunnel_id: string };
+          deletedIds.push(b.tunnel_id);
+          return makeJsonResponse({ status: 'success', data: {} });
+        }
+        if (url.endsWith('/agents/rundata')) {
+          const tunnels = createdOnServer
+            ? [
+                {
+                  id: 'tun-brand-new',
+                  name: 'MCRiu - NewWorld',
+                  port: { from: 25565, to: 25565 },
+                  proto: 'tcp',
+                  local_ip: '127.0.0.1',
+                  local_port: 25565,
+                  tunnel_type: 'minecraft-java',
+                  assigned_domain: 'new.joinmc.link',
+                  custom_domain: null,
+                  disabled: null,
+                },
+              ]
+            : [];
+          return makeJsonResponse({
+            status: 'success',
+            data: { agent_id: 'ag-1', account_status: 'verified', tunnels, pending: [] },
+          });
+        }
+        return makeJsonResponse({ status: 'success', data: {} });
+      }) as typeof fetch;
+
+      // Lưu deletedIds trên global tạm để assert bên ngoài
+      (env as unknown as { deletedIds: string[] }).deletedIds = deletedIds;
+    });
+
+    // Bắt đầu tạo đường hầm (ensureTunnel đang in-flight)
+    const enablePromise = setEnabled('srv-new', true);
+    await createStarted;
+
+    // Lúc này rundata ĐÃ có 'tun-brand-new' nhưng playit.servers CHƯA có tunnelId.
+    // Gọi cleanupOrphanTunnels(force=true) chồng lên → phải bỏ qua vì ensureInFlight > 0
+    await cleanupOrphanTunnels(undefined, true);
+    assert.deepEqual((env as unknown as { deletedIds: string[] }).deletedIds, []);
+
+    // Cho /tunnels/create hoàn tất
+    releaseCreate();
+    await enablePromise;
+
+    // Giả lập trường hợp prefs chưa kịp ghi hoặc bị mất tunnelId:
+    // đường hầm vừa tạo vẫn nằm trong recentlyCreated (< 5 phút) nên KHÔNG bị xoá
+    setSetting('playit.servers', JSON.stringify({ 'srv-new': { enabled: true } }));
+    await cleanupOrphanTunnels(undefined, true);
+    assert.deepEqual((env as unknown as { deletedIds: string[] }).deletedIds, []);
+  } finally {
+    globalThis.fetch = origFetch;
+    env.cleanup();
+  }
+});
+
+test('playit: cleanupOrphanTunnels đọc lại prefs ngay trước khi xoá từng đường hầm', async () => {
+  const env = setupEnv();
+  const origFetch = globalThis.fetch;
+
+  try {
+    const store = readStore();
+    store.servers = [
+      {
+        id: 'srv-racing',
+        name: 'Racing',
+        type: 'paper',
+        mcVersion: '1.21.4',
+        loaderVersion: null,
+        jarFile: 'server.jar',
+        minRamMb: 512,
+        maxRamMb: 1024,
+        port: 25565,
+        javaPath: null,
+        jvmArgs: '',
+        autoRestart: false,
+        eulaAccepted: true,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      },
+    ];
+    writeStore(store);
+    // Ban đầu prefs chưa có 'tun-second'
+    setSetting('playit.servers', JSON.stringify({}));
+
+    const deletedIds: string[] = [];
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith('/agents/rundata')) {
+        return makeJsonResponse({
+          status: 'success',
+          data: {
+            agent_id: 'ag-1',
+            account_status: 'verified',
+            tunnels: [
+              { id: 'tun-first-orphan', name: 'MCRiu - Old' },
+              { id: 'tun-second-live', name: 'MCRiu - Racing' },
+            ],
+            pending: [],
+          },
+        });
+      }
+      if (url.endsWith('/tunnels/delete')) {
+        const b = JSON.parse(String(init?.body)) as { tunnel_id: string };
+        deletedIds.push(b.tunnel_id);
+        // Trong lúc đang xoá tun-first-orphan, tun-second-live được ghi vào prefs
+        if (b.tunnel_id === 'tun-first-orphan') {
+          setSetting('playit.servers', JSON.stringify({ 'srv-racing': { enabled: true, tunnelId: 'tun-second-live' } }));
+        }
+        return makeJsonResponse({ status: 'success', data: {} });
+      }
+      return makeJsonResponse({ status: 'success', data: {} });
+    }) as typeof fetch;
+
+    await cleanupOrphanTunnels(undefined, true);
+    assert.deepEqual(deletedIds, ['tun-first-orphan']);
   } finally {
     globalThis.fetch = origFetch;
     env.cleanup();

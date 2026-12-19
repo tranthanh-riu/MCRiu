@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { ipc } from '../api/client';
 import { useI18n, useT } from '../i18n';
+import { useConfirm } from './ConfirmDialog';
 
 type AddressKind = 'lan' | 'radmin' | 'hamachi' | 'zerotier' | 'tailscale';
 interface LocalAddress {
@@ -97,6 +98,7 @@ function PlayitRow({
   onEnabledChange?: (enabled: boolean) => void;
 }) {
   const t = useT();
+  const confirm = useConfirm();
   const [st, setSt] = useState<PlayitStatus | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -270,8 +272,8 @@ function PlayitRow({
           <button
             type="button"
             className="text-[11px] text-slate-500 hover:text-rose-300 hover:underline"
-            onClick={() => {
-              if (window.confirm(t('playit.unlinkConfirm'))) void run(() => ipc('playit:unlink'));
+            onClick={async () => {
+              if (await confirm(t('playit.unlinkConfirm'))) void run(() => ipc('playit:unlink'));
             }}
           >
             {t('playit.unlink')}

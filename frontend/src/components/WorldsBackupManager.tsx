@@ -19,6 +19,7 @@ import {
 import { getPathsFromFiles, ipc } from '../api/client';
 import type { ServerSummary } from '../types';
 import { useI18n } from '../i18n';
+import { useConfirm } from './ConfirmDialog';
 
 interface WorldInfo {
   name: string;
@@ -53,6 +54,7 @@ function formatBytes(bytes: number): string {
 
 export function WorldsBackupManager({ server }: { server: ServerSummary }) {
   const { lang, t, tr } = useI18n();
+  const confirm = useConfirm();
   const locale = lang === 'en' ? 'en-US' : 'vi-VN';
   const [worlds, setWorlds] = useState<WorldInfo[]>([]);
   const [backups, setBackups] = useState<BackupInfo[]>([]);
@@ -161,7 +163,7 @@ export function WorldsBackupManager({ server }: { server: ServerSummary }) {
   };
 
   const handleActivateWorld = async (worldName: string) => {
-    const ok = window.confirm(t('worlds.activateConfirm', { name: worldName }));
+    const ok = await confirm({ message: t('worlds.activateConfirm', { name: worldName }), danger: false });
     if (!ok) return;
     setError(null);
     setSuccessMsg(null);
@@ -181,7 +183,7 @@ export function WorldsBackupManager({ server }: { server: ServerSummary }) {
 
   const handleDeleteOrResetWorld = async (worldName: string, resetOnly: boolean) => {
     const msg = resetOnly ? t('worlds.resetConfirm', { name: worldName }) : t('worlds.deleteConfirm', { name: worldName });
-    if (!window.confirm(msg)) return;
+    if (!(await confirm(msg))) return;
     setError(null);
     setSuccessMsg(null);
     try {
@@ -195,7 +197,7 @@ export function WorldsBackupManager({ server }: { server: ServerSummary }) {
 
   const handleDeleteDimension = async (worldName: string, dim: 'nether' | 'end') => {
     const label = dim === 'nether' ? 'Nether' : 'The End';
-    if (!window.confirm(t('worlds.deleteDimConfirm', { dim: label, name: worldName }))) return;
+    if (!(await confirm(t('worlds.deleteDimConfirm', { dim: label, name: worldName })))) return;
     setError(null);
     try {
       await ipc('worlds:deleteDimension', server.id, worldName, dim);
@@ -222,7 +224,7 @@ export function WorldsBackupManager({ server }: { server: ServerSummary }) {
   };
 
   const handleRestoreBackup = async (fileName: string) => {
-    const ok = window.confirm(t('worlds.restoreConfirm', { name: fileName }));
+    const ok = await confirm(t('worlds.restoreConfirm', { name: fileName }));
     if (!ok) return;
     setError(null);
     setSuccessMsg(null);
@@ -241,7 +243,7 @@ export function WorldsBackupManager({ server }: { server: ServerSummary }) {
   };
 
   const handleDeleteBackup = async (fileName: string) => {
-    if (!window.confirm(t('worlds.deleteBackupConfirm', { name: fileName }))) return;
+    if (!(await confirm(t('worlds.deleteBackupConfirm', { name: fileName })))) return;
     try {
       await ipc('backups:delete', server.id, fileName);
       await loadAll();

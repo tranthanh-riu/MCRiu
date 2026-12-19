@@ -1,6 +1,13 @@
 /**
  * Test tự cập nhật thật tại chỗ (1.0.0 -> 1.0.1) qua HTTP server cục bộ, không cần GitHub.
  * Chạy bằng: .\node_modules\.bin\tsx.cmd tests/update/run-local-update-test.mjs
+ *
+ * AN TOÀN DỮ LIỆU THẬT:
+ * - Mặc định TỪ CHỐI chạy nếu %APPDATA%\MCRiu hoặc %LOCALAPPDATA%\playit_gg đang có dữ liệu.
+ * - Chỉ chạy trên tài khoản Windows riêng / máy ảo, hoặc đặt MCRIU_ALLOW_REAL_PROFILE=1.
+ * - Khi được phép chạy, sao lưu bằng fs.renameSync sang thư mục cạnh bên (không xoá dữ liệu gốc),
+ *   in đường dẫn bản sao lưu ngay từ đầu, và tự khôi phục trong try/finally + exit/SIGINT/SIGTERM.
+ * - Nếu tiến trình bị giết đột ngột (SIGKILL), dùng `node tests/update/restore-backup.mjs` để khôi phục.
  */
 import { createRequire } from 'node:module';
 import { execFileSync } from 'node:child_process';
@@ -26,6 +33,15 @@ const installedDir = path.join(localAppData, 'Programs', 'MCRiu');
 const installedExe = path.join(installedDir, 'MCRiu.exe');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+function hasDirectoryData(dirPath) {
+  if (!fs.existsSync(dirPath)) return false;
+  try {
+    return fs.readdirSync(dirPath).length > 0;
+  } catch {
+    return true;
+  }
+}
 
 function buildInstaller() {
   execFileSync('npm.cmd', ['run', 'build'], { cwd: rootDir, stdio: 'inherit', shell: true });
@@ -74,24 +90,103 @@ function startStaticServer(dir) {
 }
 
 async function main() {
+  // 0. Chặn chạy trên máy có dữ liệu thật trừ khi bật MCRIU_ALLOW_REAL_PROFILE=1
+  const existingRealDirs = [userDataDir, playitDir].filter((d) => hasDirectoryData(d));
+  if (existingRealDirs.length > 0 && process.env.MCRIU_ALLOW_REAL_PROFILE !== '1') {
+    console.error('[AN TOÀN] Từ chối chạy test cập nhật vì phát hiện dữ liệu thật trên máy:');
+    for (const d of existingRealDirs) {
+      console.error(`  - ${d}`);
+    }
+    console.error('');
+    console.error('Hãy chạy test này trên máy ảo hoặc tài khoản Windows riêng.');
+    console.error('Nếu thật sự muốn chạy trên hồ sơ này (sẽ tạm đổi tên để sao lưu rồi khôi phục lại), đặt:');
+    console.error('  $env:MCRIU_ALLOW_REAL_PROFILE = "1"');
+    process.exit(1);
+  }
+
   const originalPkgRaw = fs.readFileSync(pkgPath, 'utf8');
   const tmpFeedDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mcriu-update-feed-'));
-  const backupRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'mcriu-user-backup-'));
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
   const savedDirs = [];
-  const backupAndClear = (targetDir, tag) => {
-    if (fs.existsSync(targetDir)) {
-      const dest = path.join(backupRoot, tag);
-      fs.cpSync(targetDir, dest, { recursive: true, force: true });
-      savedDirs.push({ targetDir, backupDir: dest });
-      fs.rmSync(targetDir, { recursive: true, force: true });
+  let httpSrv = null;
+  let restored = false;
+
+  const backupByRename = (targetDir) => {
+    if (!fs.existsSync(targetDir)) return;
+    const backupDir = `${targetDir}.mcriu-test-backup-${stamp}`;
+    fs.renameSync(targetDir, backupDir);
+    savedDirs.push({ targetDir, backupDir });
+  };
+
+  // Sao lưu bằng rename sang thư mục cạnh bên (tức thì, không xoá dữ liệu gốc)
+  backupByRename(userDataDir);
+  backupByRename(playitDir);
+
+  if (savedDirs.length > 0) {
+    console.log('============================================================');
+    console.log('[SAO LƯU] Đã tạm di chuyển dữ liệu thật sang thư mục cạnh bên:');
+    for (const { targetDir, backupDir } of savedDirs) {
+      console.log(`  ${targetDir}`);
+      console.log(`    -> ${backupDir}`);
+    }
+    console.log('Nếu test bị dừng đột ngột, chạy: node tests/update/restore-backup.mjs');
+    console.log('============================================================');
+  }
+
+  const restoreAllSync = () => {
+    if (restored) return;
+    restored = true;
+
+    try {
+      if (fs.readFileSync(pkgPath, 'utf8') !== originalPkgRaw) {
+        fs.writeFileSync(pkgPath, originalPkgRaw, 'utf8');
+      }
+    } catch {
+      // ignore
+    }
+
+    try {
+      if (httpSrv) httpSrv.close();
+    } catch {
+      // ignore
+    }
+
+    try {
+      fs.rmSync(tmpFeedDir, { recursive: true, force: true });
+    } catch {
+      // ignore
+    }
+
+    // Chỉ xoá thư mục test giả khi đã chắc chắn khôi phục lại được bản sao lưu
+    for (const target of [playitDir, userDataDir]) {
+      const saved = savedDirs.find((s) => s.targetDir === target);
+      try {
+        if (fs.existsSync(target)) {
+          fs.rmSync(target, { recursive: true, force: true });
+        }
+        if (saved && fs.existsSync(saved.backupDir)) {
+          fs.renameSync(saved.backupDir, saved.targetDir);
+          console.log(`[KHÔI PHỤC] Đã khôi phục: ${saved.targetDir}`);
+        }
+      } catch (err) {
+        console.error(`[CẢNH BÁO] Không thể tự khôi phục ${target}: ${err instanceof Error ? err.message : String(err)}`);
+        if (saved) {
+          console.error(`  Bản sao lưu vẫn còn nguyên tại: ${saved.backupDir}`);
+          console.error('  Hãy đóng MCRiu rồi chạy: node tests/update/restore-backup.mjs');
+        }
+      }
     }
   };
 
-  // Sao lưu toàn bộ dữ liệu thật của người dùng trước khi test (khôi phục nguyên vẹn ở finally)
-  backupAndClear(userDataDir, 'MCRiu');
-  backupAndClear(playitDir, 'playit_gg');
-
-  let httpSrv = null;
+  process.on('exit', restoreAllSync);
+  process.on('SIGINT', () => {
+    restoreAllSync();
+    process.exit(130);
+  });
+  process.on('SIGTERM', () => {
+    restoreAllSync();
+    process.exit(143);
+  });
 
   try {
     console.log('1. Build bản 1.0.0 và cài đặt (/S)...');
@@ -137,12 +232,11 @@ async function main() {
     fs.writeFileSync(path.join(playitDir, 'playit.toml'), 'secret_key = "abcdef0123456789abcdef0123456789"\n');
 
     console.log('3. Tạm đổi version -> 1.0.1, build MCRiu-Setup-1.0.1.exe + latest.yml...');
-    const pkg101 = originalPkgRaw.replace(/"version":\s*"1\.0\.0"/, '"version": "1.0.1"');
+    const pkg101 = originalPkgRaw.replace(/"version":\s*"[^"]+"/, '"version": "1.0.1"');
     fs.writeFileSync(pkgPath, pkg101, 'utf8');
     try {
       buildInstaller();
     } finally {
-      // Khôi phục package.json về 1.0.0 ngay
       fs.writeFileSync(pkgPath, originalPkgRaw, 'utf8');
     }
 
@@ -170,30 +264,24 @@ async function main() {
     const page = await app100.firstWindow();
     await page.waitForLoadState('domcontentloaded');
 
-    // Mở trang Cài đặt
     await page.getByRole('button', { name: /Cài đặt|Settings/i }).first().click();
     await page.getByTestId('update-card').waitFor({ timeout: 10000 });
     const verBefore = await page.getByTestId('update-current-version').textContent();
     console.log('   Version trước cập nhật:', verBefore?.trim());
 
-    // Chờ nút Tải bản mới hiện ra (tự kiểm tra sau 1.5s hoặc bấm Kiểm tra cập nhật)
     const downloadBtn = page.getByTestId('update-download-btn');
     await downloadBtn.waitFor({ timeout: 25000 });
     console.log('   Phát hiện bản 1.0.1: YES');
     await downloadBtn.click();
 
-    // Chờ tải xong -> hiện nút Cài ngay
     const installBtn = page.getByTestId('update-install-btn');
     await installBtn.waitFor({ timeout: 60000 });
     console.log('   Tải xong bản 1.0.1: YES');
 
-    // Bấm Cài ngay -> app thoát và trình cài chạy /S rồi cài bản 1.0.1
     await installBtn.click();
-    // Chờ process app100 đóng
     await app100.waitForEvent('close', { timeout: 30000 }).catch(() => {});
 
     console.log('6. Chờ trình cài đặt cập nhật hoàn tất và xác minh bản 1.0.1...');
-    // Chờ tối đa 45s để installer ghi đè app.asar bản 1.0.1
     const asarPath = path.join(installedDir, 'resources', 'app.asar');
     const prevMtime = fs.existsSync(asarPath) ? fs.statSync(asarPath).mtimeMs : 0;
     let asarUpdated = false;
@@ -209,7 +297,6 @@ async function main() {
       } catch {}
     }
 
-    // Dừng MCRiu.exe nếu trình cài đã tự mở lại sau cập nhật
     try {
       execFileSync(
         'powershell.exe',
@@ -219,7 +306,6 @@ async function main() {
     } catch {}
     await sleep(1500);
 
-    // Mở lại MCRiu 1.0.1 để xác nhận giao diện hiện v1.0.1 và server còn nguyên
     let uiVersion = '';
     let serverKeptInUi = false;
     const app101 = await electron.launch({
@@ -261,17 +347,7 @@ async function main() {
     }
     console.log('ALL LOCAL AUTO-UPDATE CHECKS PASSED!');
   } finally {
-    fs.writeFileSync(pkgPath, originalPkgRaw, 'utf8');
-    if (httpSrv) httpSrv.close();
-    fs.rmSync(tmpFeedDir, { recursive: true, force: true });
-    // Xoá dữ liệu test giả rồi khôi phục nguyên trạng dữ liệu thật đã sao lưu (nếu có)
-    fs.rmSync(playitDir, { recursive: true, force: true });
-    fs.rmSync(userDataDir, { recursive: true, force: true });
-    for (const { targetDir, backupDir } of savedDirs) {
-      fs.mkdirSync(path.dirname(targetDir), { recursive: true });
-      fs.cpSync(backupDir, targetDir, { recursive: true, force: true });
-    }
-    fs.rmSync(backupRoot, { recursive: true, force: true });
+    restoreAllSync();
   }
 }
 

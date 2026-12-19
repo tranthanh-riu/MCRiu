@@ -28,6 +28,7 @@ import type { PluginRuntimeError, ServerSummary } from '../types';
 import { InstallQueueToast, type QueueTask } from './InstallQueueToast';
 import { AddonDetailModal } from './AddonDetailModal';
 import { useI18n, type MessageKey } from '../i18n';
+import { useConfirm } from './ConfirmDialog';
 
 interface CompatibilityReport {
   severity: 'ok' | 'warn' | 'error';
@@ -168,6 +169,7 @@ interface AddonsManagerProps {
 
 export function AddonsManager({ server, pluginErrors = [], onRestartServer }: AddonsManagerProps) {
   const { lang, t, tr } = useI18n();
+  const confirm = useConfirm();
   const locale = lang === 'en' ? 'en-US' : 'vi-VN';
   const isVanilla = server.type === 'vanilla';
   const kindLabel = server.type === 'paper' || server.type === 'purpur' ? 'Plugin' : 'Mod';
@@ -520,7 +522,7 @@ export function AddonsManager({ server, pluginErrors = [], onRestartServer }: Ad
   const handleBulkAction = async (action: 'enable' | 'disable' | 'delete' | 'update') => {
     const fileNames = Array.from(selectedFiles);
     if (fileNames.length === 0) return;
-    if (action === 'delete' && !window.confirm(t('addons.bulkDeleteConfirm', { count: fileNames.length }))) {
+    if (action === 'delete' && !(await confirm(t('addons.bulkDeleteConfirm', { count: fileNames.length })))) {
       return;
     }
     const taskId = pushTask(t('addons.bulkTaskTitle', { count: fileNames.length }), 'processing', 50, t('addons.bulkRunning', { action }));

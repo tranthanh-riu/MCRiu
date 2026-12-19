@@ -416,17 +416,14 @@ test.describe('Drag & Drop E2E Suite (Electron)', () => {
     await ctx.page.locator('[data-testid="addon-detail-tab-config"]').click();
     await expect(ctx.page.locator('[data-testid="config-dropzone"]')).toBeVisible();
 
-    // Accept the window.confirm dialog automatically
-    let dialogMessage = '';
-    ctx.page.once('dialog', async (d) => {
-      dialogMessage = d.message();
-      await d.accept();
-    });
-
     await simulateFileDragDrop(ctx.page, 'config-dropzone', [fixtures.overrideConfigYml]);
 
+    const confirmDialog = ctx.page.locator('[data-testid="confirm-dialog"]');
+    await expect(confirmDialog).toBeVisible();
+    await expect(confirmDialog).toContainText('config.yml');
+    await ctx.page.locator('[data-testid="confirm-dialog-ok"]').click();
+
     await expect(ctx.page.locator('[data-testid="config-status-msg"]')).toBeVisible();
-    expect(dialogMessage).toContain('config.yml');
     const updatedContent = fs.readFileSync(cfgPath, 'utf8');
     expect(updatedContent).toContain('Updated via Drag and Drop!');
 

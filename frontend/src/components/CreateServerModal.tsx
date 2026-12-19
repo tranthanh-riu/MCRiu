@@ -159,6 +159,7 @@ export function CreateServerModal({ onCreated, onClose, onOpenJavaManager }: Cre
             <label className="mb-1.5 block text-sm font-medium text-slate-300">{t('create.name')}</label>
             <input
               type="text"
+              data-testid="create-server-name-input"
               required
               value={name}
               onChange={(e) => setName(e.target.value)}

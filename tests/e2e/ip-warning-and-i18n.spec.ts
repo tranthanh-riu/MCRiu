@@ -183,4 +183,40 @@ test.describe('A2 (IP Warning) & B6 (i18n VI/EN)', () => {
       fs.rmSync(baseTmp, { recursive: true, force: true });
     }
   });
+
+  test('ConfirmDialog: xoá server → mở modal Tạo server → gõ tên server vẫn nhập bình thường', async () => {
+    ctx = await launchMcPanel((dataDir) => {
+      seedLocalServer(dataDir, {
+        id: 'paper-del-focus',
+        name: 'ServerToDelete',
+        type: 'paper',
+        mcVersion: '1.21.4',
+        port: 25565,
+      });
+    });
+
+    const { page } = ctx;
+    await page.locator('[data-testid="server-card"][data-server-id="paper-del-focus"]').click();
+    await page.getByTestId('tab-settings').click();
+    await page.getByTestId('delete-server-btn').click();
+
+    // Hộp thoại ConfirmDialog trong app hiện ra (không dùng window.confirm)
+    const dialog = page.getByTestId('confirm-dialog');
+    await expect(dialog).toBeVisible();
+    await expect(dialog).toContainText('ServerToDelete');
+    await page.getByTestId('confirm-dialog-ok').click();
+    await expect(dialog).toBeHidden();
+
+    // Quay về Dashboard và mở modal Tạo server
+    await expect(page.getByTestId('create-server-btn')).toBeVisible();
+    await page.getByTestId('create-server-btn').click();
+
+    const nameInput = page.getByTestId('create-server-name-input');
+    await expect(nameInput).toBeVisible();
+    await nameInput.click();
+    await page.keyboard.press('Control+A');
+    await page.keyboard.press('Backspace');
+    await page.keyboard.type('My Fresh Server');
+    await expect(nameInput).toHaveValue('My Fresh Server');
+  });
 });

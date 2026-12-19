@@ -62,6 +62,7 @@ function openOrFocusMainWindow(): void {
   if (mainWindow.isMinimized()) mainWindow.restore();
   mainWindow.show();
   mainWindow.focus();
+  mainWindow.webContents.focus();
 }
 
 /**
@@ -254,6 +255,11 @@ function createWindow(): void {
   // Pause metrics polling while window is hidden/minimized/closed to save CPU & RAM
   mainWindow.on('show', () => setMetricsPollingActive(true));
   mainWindow.on('restore', () => setMetricsPollingActive(true));
+  mainWindow.on('focus', () => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.focus();
+    }
+  });
   mainWindow.on('hide', () => setMetricsPollingActive(false));
   mainWindow.on('minimize', () => setMetricsPollingActive(false));
   mainWindow.on('closed', () => {

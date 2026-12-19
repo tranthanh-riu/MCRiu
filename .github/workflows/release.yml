@@ -13,10 +13,10 @@ jobs:
     runs-on: windows-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Setup Node.js LTS
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v5
         with:
           node-version: 'lts/*'
           cache: 'npm'
@@ -36,7 +36,38 @@ jobs:
       - name: Build app
         run: npm run build
 
-      - name: Package & Publish to GitHub Releases
+      - name: Create single draft GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = "${{ github.ref_name }}"
+          gh release view $tag 2>$null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $tag --draft --title $tag --notes "MCRiu $tag"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+
+      - name: Package & Upload to draft GitHub Release
         run: npx electron-builder --win --config electron-builder.config.cjs --publish always
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Verify release assets & publish
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = "${{ github.ref_name }}"
+          $json = gh release view $tag --json assets | ConvertFrom-Json
+          $names = @($json.assets | ForEach-Object { $_.name })
+          Write-Host "Assets in release ${tag}: $($names -join ', ')"
+          $hasExe = ($names | Where-Object { $_ -like 'MCRiu-Setup-*.exe' }).Count -ge 1
+          $hasBlockmap = ($names | Where-Object { $_ -like 'MCRiu-Setup-*.exe.blockmap' }).Count -ge 1
+          $hasLatestYml = ($names | Where-Object { $_ -eq 'latest.yml' }).Count -ge 1
+          if (-not ($hasExe -and $hasBlockmap -and $hasLatestYml)) {
+            Write-Error "Thiếu file trong release ${tag}! exe=$hasExe, blockmap=$hasBlockmap, latest.yml=$hasLatestYml"
+            exit 1
+          }
+          gh release edit $tag --draft=false
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

@@ -7,21 +7,26 @@ Bài test này kiểm tra toàn bộ quy trình tự cập nhật (`electron-upd
    - `MCRIU_UPDATE_URL=http://127.0.0.1:<port>` — trỏ `autoUpdater` sang máy chủ HTTP cục bộ (`provider: 'generic'`) thay vì GitHub Releases.
    - `MCRIU_UPDATE_SILENT=1` — gọi `quitAndInstall(true, true)` để trình cài đặt chạy âm thầm (`/S`) và tự mở lại app mới.
 2. Kịch bản kiểm tra (`tests/update/run-local-update-test.mjs`):
-   - Đóng gói và cài bản `1.0.0` (`/S`).
-   - Tạo sẵn 1 server mẫu trong `%APPDATA%\MCRiu` và 1 khoá playit giả trong `%LOCALAPPDATA%\playit_gg` (kèm `.mcpanel-owned`).
-   - Tạm nâng `version` trong `package.json` lên `1.0.1`, build bộ cài `MCRiu-Setup-1.0.1.exe` + `latest.yml` + `.blockmap`, rồi khôi phục lại `package.json` về `1.0.0`.
-   - Khởi động HTTP server tại `127.0.0.1` phục vụ các file của `1.0.1`.
-   - Mở `MCRiu.exe` bản `1.0.0` với `MCRIU_UPDATE_URL` và `MCRIU_UPDATE_SILENT=1`.
-   - Trong trang **Cài đặt → Cập nhật ứng dụng**, app tự phát hiện `v1.0.1`, bấm **Tải bản mới**, chờ tải xong rồi bấm **Cài ngay**.
-   - Chờ trình cài đặt cập nhật xong và xác nhận:
-     - Phiên bản mới đã là `1.0.1`
-     - Dữ liệu server trong `%APPDATA%\MCRiu\store.json` còn nguyên
-     - Lối tắt `MCRiu.lnk` trên Desktop & Start Menu vẫn còn
-     - `resources\playit\playit.exe` vẫn tồn tại
-     - Khoá `%LOCALAPPDATA%\playit_gg\playit.toml` và `.mcpanel-owned` KHÔNG bị trình gỡ xoá khi cập nhật (`${isUpdated}`).
+   - **Bảo vệ dữ liệu thật:** mặc định **TỪ CHỐI CHẠY** nếu `%APPDATA%\MCRiu` hoặc `%LOCALAPPDATA%\playit_gg` đang có dữ liệu. Chỉ chạy trên máy ảo / tài khoản Windows riêng, hoặc khi đặt `MCRIU_ALLOW_REAL_PROFILE=1`.
+   - Khi được phép chạy, kịch bản đổi tên (`fs.renameSync`) hai thư mục thật sang thư mục sao lưu cạnh bên (`*.mcriu-test-backup-<timestamp>`), in rõ đường dẫn ngay từ đầu, và tự khôi phục qua `try/finally` + `exit`/`SIGINT`/`SIGTERM`.
+   - Đóng gói và cài bản `1.0.0` (`/S`), tạo dữ liệu mẫu, rồi build `1.0.1` phục vụ qua HTTP cục bộ.
+   - Mở `MCRiu.exe` bản `1.0.0`, phát hiện `v1.0.1`, bấm **Tải bản mới** → **Cài ngay**, và xác nhận phiên bản mới + dữ liệu server + lối tắt + `playit.exe` + khoá playit đều còn nguyên.
 
 ## Lệnh chạy lại
+Trên máy ảo / tài khoản Windows trống:
 ```powershell
 .\node_modules\.bin\tsx.cmd tests/update/run-local-update-test.mjs
 ```
-> **Lưu ý an toàn:** Kịch bản tự động sao lưu `%APPDATA%\MCRiu` và `%LOCALAPPDATA%\playit_gg` (nếu có) trước khi chạy, ghi đè `shell.openExternal` để không mở trình duyệt thật, và khôi phục lại nguyên trạng sau khi kết thúc. Tuy nhiên, nên ưu tiên chạy trên tài khoản Windows riêng hoặc máy ảo nếu bạn đang có server chạy thật.
+
+Nếu buộc phải chạy trên tài khoản đã có dữ liệu thật:
+```powershell
+$env:MCRIU_ALLOW_REAL_PROFILE = "1"
+.\node_modules\.bin\tsx.cmd tests/update/run-local-update-test.mjs
+```
+
+## Khôi phục bằng tay nếu test bị dừng đột ngột
+Đóng hẳn MCRiu (và `playit.exe` nếu đang chạy), sau đó chạy:
+```powershell
+node tests/update/restore-backup.mjs
+```
+Script sẽ tìm bản sao lưu `*.mcriu-test-backup-*` mới nhất cạnh `%APPDATA%\MCRiu` và `%LOCALAPPDATA%\playit_gg` để đổi tên trả lại đúng chỗ (không xoá dữ liệu hiện có mà dời sang `*.before-restore-*`).

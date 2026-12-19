@@ -71,5 +71,6 @@ module.exports = {
     provider: 'github',
     owner: 'tranthanh-riu',
     repo: 'MCRiu',
+    releaseType: 'draft',
   },
 };

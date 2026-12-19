@@ -277,14 +277,39 @@ function enabledServerIds(): string[] {
 // ---------- xoá đường hầm & dọn đường hầm mồ côi ----------
 
 const CLEANUP_INTERVAL_MS = 10 * 60_000;
+const RECENTLY_CREATED_TTL_MS = 5 * 60_000;
 let lastCleanupAt = 0;
 let cleanupInFlight = false;
+let ensureInFlight = 0;
+const recentlyCreated = new Map<string, number>();
+
+function isRecentlyCreated(tunnelId: string): boolean {
+  const now = Date.now();
+  for (const [id, at] of recentlyCreated) {
+    if (now - at >= RECENTLY_CREATED_TTL_MS) recentlyCreated.delete(id);
+  }
+  const at = recentlyCreated.get(tunnelId);
+  return at !== undefined && now - at < RECENTLY_CREATED_TTL_MS;
+}
+
+function isTunnelActiveInPrefs(tunnelId: string): boolean {
+  const existingServerIds = new Set(listServers().map((s) => s.id));
+  const prefs = readPrefs();
+  for (const [sid, pref] of Object.entries(prefs)) {
+    if (existingServerIds.has(sid) && pref.tunnelId === tunnelId) {
+      return true;
+    }
+  }
+  return false;
+}
 
 /** Chỉ dùng cho unit test: đặt lại cache & đồng hồ giới hạn dọn dẹp */
 export function _resetPlayitStateForTest(): void {
   cachedRun = null;
   lastCleanupAt = 0;
   cleanupInFlight = false;
+  ensureInFlight = 0;
+  recentlyCreated.clear();
   lastError = null;
   claim = null;
 }
@@ -343,7 +368,7 @@ export async function onServerDeleted(serverId: string): Promise<void> {
 export async function cleanupOrphanTunnels(existingRun?: AgentRunData, force = false): Promise<void> {
   const secret = readSecret();
   if (!secret) return;
-  if (cleanupInFlight) return;
+  if (cleanupInFlight || ensureInFlight > 0) return;
   if (!force && lastCleanupAt > 0 && Date.now() - lastCleanupAt < CLEANUP_INTERVAL_MS) return;
 
   cleanupInFlight = true;
@@ -355,6 +380,7 @@ export async function cleanupOrphanTunnels(existingRun?: AgentRunData, force = f
     if (pending.length > 0) {
       const stillPending: string[] = [];
       for (const tid of pending) {
+        if (isRecentlyCreated(tid) || isTunnelActiveInPrefs(tid)) continue;
         const ok = await tryDeleteRemoteTunnel(tid, secret);
         if (ok) {
           deletedAny = true;
@@ -366,6 +392,8 @@ export async function cleanupOrphanTunnels(existingRun?: AgentRunData, force = f
       writePendingDeletes(stillPending);
     }
 
+    if (ensureInFlight > 0) return;
+
     // 2. Lấy rundata nếu chưa có, rồi tìm đường hầm mồ côi do MCRiu/MC Panel tạo
     let run = existingRun;
     if (!run) {
@@ -376,23 +404,17 @@ export async function cleanupOrphanTunnels(existingRun?: AgentRunData, force = f
       }
     }
 
-    const existingServerIds = new Set(listServers().map((s) => s.id));
-    const prefs = readPrefs();
-    const activeTunnelIds = new Set<string>();
-    for (const [sid, pref] of Object.entries(prefs)) {
-      if (existingServerIds.has(sid) && pref.tunnelId) {
-        activeTunnelIds.add(pref.tunnelId);
-      }
-    }
-
     const candidates: Array<{ id: string; name: string | null }> = [
       ...run.tunnels.map((t) => ({ id: t.id, name: t.name })),
       ...run.pending.map((t) => ({ id: t.id, name: t.name })),
     ];
 
     for (const t of candidates) {
+      if (ensureInFlight > 0) break;
       if (!isManagedTunnelName(t.name)) continue;
-      if (activeTunnelIds.has(t.id)) continue;
+      if (isRecentlyCreated(t.id)) continue;
+      // Đọc lại prefs và danh sách server NGAY trước khi xoá từng đường hầm
+      if (isTunnelActiveInPrefs(t.id)) continue;
       const ok = await tryDeleteRemoteTunnel(t.id, secret);
       if (ok) {
         deletedAny = true;
@@ -424,38 +446,45 @@ async function ensureTunnel(serverId: string): Promise<void> {
   if (!secret) return;
   const server = getServer(serverId);
   if (!server) return;
-  const port = Number((server as { port?: number }).port) || 25565;
-  const prefs = readPrefs();
-  const pref = prefs[serverId] ?? { enabled: true };
-  const run = await getRunData(secret, 0);
+  ensureInFlight++;
+  try {
+    const port = Number((server as { port?: number }).port) || 25565;
+    const prefs = readPrefs();
+    const pref = prefs[serverId] ?? { enabled: true };
+    const run = await getRunData(secret, 0);
 
-  const all = [...run.tunnels.map((t) => t.id), ...run.pending.map((t) => t.id)];
-  if (pref.tunnelId && all.includes(pref.tunnelId)) {
-    // Đổi port server → tạo lại đường hầm với port mới
-    const t = run.tunnels.find((x) => x.id === pref.tunnelId);
-    if (!t || t.local_port === port) return;
-    await api('/tunnels/delete', { tunnel_id: pref.tunnelId }, secret).catch(() => {});
+    const all = [...run.tunnels.map((t) => t.id), ...run.pending.map((t) => t.id)];
+    if (pref.tunnelId && all.includes(pref.tunnelId)) {
+      // Đổi port server → tạo lại đường hầm với port mới
+      const t = run.tunnels.find((x) => x.id === pref.tunnelId);
+      if (!t || t.local_port === port) return;
+      await api('/tunnels/delete', { tunnel_id: pref.tunnelId }, secret).catch(() => {});
+    }
+
+    const name = `MCRiu - ${String((server as { name?: string }).name || serverId)}`.slice(0, 60);
+    const created = await api<{ id: string }>(
+      '/tunnels/create',
+      {
+        name,
+        tunnel_type: 'minecraft-java',
+        port_type: 'tcp',
+        port_count: 1,
+        origin: { type: 'agent', data: { agent_id: run.agent_id, local_ip: '127.0.0.1', local_port: port } },
+        enabled: true,
+        alloc: null,
+        firewall_id: null,
+        proxy_protocol: null,
+      },
+      secret,
+    );
+    recentlyCreated.set(created.id, Date.now());
+    const latestPrefs = readPrefs();
+    latestPrefs[serverId] = { ...(latestPrefs[serverId] ?? pref), enabled: true, tunnelId: created.id, localPort: port };
+    writePrefs(latestPrefs);
+    cachedRun = null;
+  } finally {
+    ensureInFlight--;
   }
-
-  const name = `MCRiu - ${String((server as { name?: string }).name || serverId)}`.slice(0, 60);
-  const created = await api<{ id: string }>(
-    '/tunnels/create',
-    {
-      name,
-      tunnel_type: 'minecraft-java',
-      port_type: 'tcp',
-      port_count: 1,
-      origin: { type: 'agent', data: { agent_id: run.agent_id, local_ip: '127.0.0.1', local_port: port } },
-      enabled: true,
-      alloc: null,
-      firewall_id: null,
-      proxy_protocol: null,
-    },
-    secret,
-  );
-  prefs[serverId] = { ...pref, enabled: true, tunnelId: created.id, localPort: port };
-  writePrefs(prefs);
-  cachedRun = null;
 }
 
 // ---------- tiến trình playit.exe ----------

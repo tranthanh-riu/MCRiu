@@ -8,6 +8,8 @@ export const vi = {
 
   // ---- Chung ----
   'common.cancel': 'Hủy',
+  'common.confirm': 'Xác nhận',
+  'common.confirmTitle': 'Xác nhận thao tác',
   'common.close': 'Đóng',
   'common.save': 'Lưu',
   'common.openFolder': 'Mở thư mục',

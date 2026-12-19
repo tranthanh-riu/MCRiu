@@ -6,6 +6,8 @@ export const en: Record<MessageKey, string> = {
 
   // ---- Common ----
   'common.cancel': 'Cancel',
+  'common.confirm': 'Confirm',
+  'common.confirmTitle': 'Confirm action',
   'common.close': 'Close',
   'common.save': 'Save',
   'common.openFolder': 'Open folder',

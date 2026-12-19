@@ -4,6 +4,7 @@ import { ServerDetailPage } from './pages/ServerDetailPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { Layout } from './components/Layout';
 import { CreateServerModal } from './components/CreateServerModal';
+import { ConfirmProvider } from './components/ConfirmDialog';
 
 const ImportServerModal = lazy(() =>
   import('./components/ImportServerModal').then((m) => ({ default: m.ImportServerModal }))
@@ -27,7 +28,8 @@ export default function App() {
   const activeNav = selectedServerId ? 'server' : page;
 
   return (
-    <Layout
+    <ConfirmProvider>
+      <Layout
       activeNav={activeNav}
       onNavigate={(target) => {
         setSelectedServerId(null);
@@ -102,5 +104,6 @@ export default function App() {
         )}
       </Suspense>
     </Layout>
+    </ConfirmProvider>
   );
 }

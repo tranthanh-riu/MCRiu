@@ -21,6 +21,7 @@ import { EulaModal } from '../components/EulaModal';
 import { JoinInfoCard } from '../components/JoinInfoCard';
 import { PlayersManager } from '../components/PlayersManager';
 import { PropertiesEditor } from '../components/PropertiesEditor';
+import { useConfirm } from '../components/ConfirmDialog';
 import { useI18n } from '../i18n';
 
 const AddonsManager = lazy(() =>
@@ -42,6 +43,7 @@ interface ServerDetailPageProps {
 
 export function ServerDetailPage({ serverId, onBack, onDeleted, onOpenJavaManager }: ServerDetailPageProps) {
   const { t, tr } = useI18n();
+  const confirm = useConfirm();
   const [server, setServer] = useState<ServerSummary | null>(null);
   const [status, setStatus] = useState<ServerStatus>('stopped');
   const [metrics, setMetrics] = useState<ServerMetrics>({
@@ -276,7 +278,7 @@ export function ServerDetailPage({ serverId, onBack, onDeleted, onOpenJavaManage
       setShowDeleteModal(true);
       return;
     }
-    const confirmed = window.confirm(t('server.deleteConfirm', { name: server.name }));
+    const confirmed = await confirm(t('server.deleteConfirm', { name: server.name }));
     if (!confirmed) return;
     try {
       await ipc('servers:delete', serverId, false);
@@ -289,7 +291,7 @@ export function ServerDetailPage({ serverId, onBack, onDeleted, onOpenJavaManage
   const handleConfirmInPlaceDelete = async () => {
     if (!server) return;
     if (deleteFilesChecked) {
-      const doubleCheck = window.confirm(t('server.deleteConfirm2', { dir: server.rootDir || '' }));
+      const doubleCheck = await confirm(t('server.deleteConfirm2', { dir: server.rootDir || '' }));
       if (!doubleCheck) return;
     }
     try {
@@ -386,8 +388,8 @@ export function ServerDetailPage({ serverId, onBack, onDeleted, onOpenJavaManage
             <RotateCw className="h-4 w-4" /> Restart
           </button>
           <button
-            onClick={() => {
-              if (window.confirm(t('server.killConfirm'))) {
+            onClick={async () => {
+              if (await confirm(t('server.killConfirm'))) {
                 runAction('kill');
               }
             }}
@@ -696,6 +698,7 @@ export function ServerDetailPage({ serverId, onBack, onDeleted, onOpenJavaManage
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-800 pt-4">
             <button
               type="button"
+              data-testid="delete-server-btn"
               onClick={handleDelete}
               className="inline-flex items-center gap-1.5 rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-2 text-sm font-medium text-rose-300 hover:bg-rose-500/20"
             >

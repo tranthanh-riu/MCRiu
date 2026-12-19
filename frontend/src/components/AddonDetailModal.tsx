@@ -2,6 +2,7 @@ import React, { lazy, Suspense, useEffect, useState } from 'react';
 import { AlertTriangle, CheckCircle2, FileCode, Save, Shield, Terminal, Upload, X } from 'lucide-react';
 import { getPathsFromFiles, ipc } from '../api/client';
 import { useT } from '../i18n';
+import { useConfirm } from './ConfirmDialog';
 
 const CodeEditor = lazy(() => import('./CodeEditor').then((m) => ({ default: m.CodeEditor })));
 
@@ -43,6 +44,7 @@ interface AddonDetailModalProps {
 
 export function AddonDetailModal({ serverId, fileName, onClose }: AddonDetailModalProps) {
   const t = useT();
+  const confirm = useConfirm();
   const [detail, setDetail] = useState<AddonDetailData | null>(null);
   const [selectedConfig, setSelectedConfig] = useState<ConfigFileItem | null>(null);
   const [content, setContent] = useState('');
@@ -130,9 +132,10 @@ export function AddonDetailModal({ serverId, fileName, onClose }: AddonDetailMod
       setSyntaxError(t('addonDetail.dropInvalid'));
       return;
     }
-    const ok = window.confirm(
-      t('addonDetail.dropConfirm', { target: selectedConfig.name, src: dropped.name })
-    );
+    const ok = await confirm({
+      message: t('addonDetail.dropConfirm', { target: selectedConfig.name, src: dropped.name }),
+      danger: false,
+    });
     if (!ok) return;
     setSaving(true);
     try {

@@ -15,6 +15,7 @@ import {
 import { getPathsFromFiles, ipc, onFileUploadProgress } from '../api/client';
 import type { ServerSummary } from '../types';
 import { useI18n } from '../i18n';
+import { useConfirm } from './ConfirmDialog';
 
 const CodeEditor = lazy(() => import('./CodeEditor').then((m) => ({ default: m.CodeEditor })));
 
@@ -34,6 +35,7 @@ function formatBytes(bytes: number): string {
 
 export function FileManager({ server }: { server: ServerSummary }) {
   const { lang, t } = useI18n();
+  const confirm = useConfirm();
   const [currentDir, setCurrentDir] = useState('');
   const [entries, setEntries] = useState<FileEntry[]>([]);
   const [loading, setLoading] = useState(true);
@@ -175,9 +177,9 @@ export function FileManager({ server }: { server: ServerSummary }) {
 
   const handleDelete = async (entry: FileEntry) => {
     if (
-      !window.confirm(
+      !(await confirm(
         t('files.deleteConfirm', { name: entry.name, dirNote: entry.isDirectory ? t('files.deleteDirNote') : '' })
-      )
+      ))
     ) {
       return;
     }

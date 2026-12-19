@@ -3,6 +3,7 @@ import { Coffee, Download, Info, Loader2, RefreshCw, Trash2, X } from 'lucide-re
 import { ipc } from '../api/client';
 import type { JavaDownloadStatus, JavaInstallation } from '../types';
 import { useI18n } from '../i18n';
+import { useConfirm } from './ConfirmDialog';
 
 interface JavaManagerModalProps {
   onClose: () => void;
@@ -11,6 +12,7 @@ interface JavaManagerModalProps {
 
 export function JavaManagerModal({ onClose, highlightMajor }: JavaManagerModalProps) {
   const { t, tr } = useI18n();
+  const confirm = useConfirm();
   const [installations, setInstallations] = useState<JavaInstallation[]>([]);
   const [downloads, setDownloads] = useState<JavaDownloadStatus[]>([]);
   const [loading, setLoading] = useState(true);
@@ -101,7 +103,7 @@ export function JavaManagerModal({ onClose, highlightMajor }: JavaManagerModalPr
   };
 
   const handleUninstall = async (j: JavaInstallation) => {
-    const ok = window.confirm(
+    const ok = await confirm(
       t('java.uninstallConfirm', { major: j.majorVersion, raw: j.rawVersion, size: formatSizeMb(j.sizeBytes) })
     );
     if (!ok) return;
