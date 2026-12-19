@@ -11,7 +11,13 @@ interface ConsoleViewProps {
   onClearLocal: () => void;
 }
 
+function formatHHMM(ts: number): string {
+  const d = new Date(ts);
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
 function getLineClass(line: ConsoleLine): string {
+  if (line.kind === 'restart-divider') return 'text-sky-300/90 text-center font-medium';
   if (line.stream === 'stderr') return 'text-rose-400';
   if (line.stream === 'system') return 'text-sky-400';
   const text = line.text;
@@ -139,17 +145,22 @@ export function ConsoleView({ serverId, logs, disabled, onSendCommand, onClearLo
                 <div
                   key={`${line.ts}-${startIndex + idx}`}
                   style={{ minHeight: `${ROW_HEIGHT_PX}px` }}
+                  data-testid={line.kind === 'restart-divider' ? 'console-restart-divider' : undefined}
                   className={`whitespace-pre-wrap break-words ${getLineClass(line)}`}
                 >
-                  {line.text}
+                  {line.kind === 'restart-divider' ? t('console.restartedAt', { time: formatHHMM(line.ts) }) : line.text}
                 </div>
               ))}
             </div>
           </div>
         ) : (
           visibleLogs.map((line, i) => (
-            <div key={`${line.ts}-${i}`} className={`whitespace-pre-wrap break-words ${getLineClass(line)}`}>
-              {line.text}
+            <div
+              key={`${line.ts}-${i}`}
+              data-testid={line.kind === 'restart-divider' ? 'console-restart-divider' : undefined}
+              className={`whitespace-pre-wrap break-words ${getLineClass(line)}`}
+            >
+              {line.kind === 'restart-divider' ? t('console.restartedAt', { time: formatHHMM(line.ts) }) : line.text}
             </div>
           ))
         )}

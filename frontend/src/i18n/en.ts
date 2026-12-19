@@ -212,6 +212,7 @@ export const en: Record<MessageKey, string> = {
   'console.placeholderOff': 'Server is offline...',
   'console.placeholderOn': 'Enter a Minecraft command (e.g. list, say Hello, op Player) — use ↑ ↓ for history',
   'console.send': 'Send',
+  'console.restartedAt': '— Server restarted at {time} —',
 
   // ---- Create server ----
   'create.title': 'Create new Minecraft Server',
@@ -259,6 +260,7 @@ export const en: Record<MessageKey, string> = {
   'server.crashAutoRestart': 'Automatically restarting in 5 seconds...',
   'server.tryDownloadJava': 'Download exact Java {major}',
   'server.startErrorTitle': 'Could not start server',
+  'server.paperOutdated': 'Your current Paper build is {count} release(s) behind the latest stable release (consider updating when convenient).',
   'server.ramUsage': 'RAM usage',
   'server.ramReserved': 'Java pre-allocated {gb} GB',
   'server.tabConsole': 'Console',
@@ -354,6 +356,9 @@ export const en: Record<MessageKey, string> = {
   'players.opsEmpty': 'No operators yet.',
   'players.opRemoved': 'Removed OP from {name}.',
   'players.deop': 'De-OP',
+  'players.opBypassWhitelist': 'OP can still join even if not whitelisted',
+  'players.wlRemovedStillOp': 'Removed {name} from Whitelist, but they are still an OP and can still join the server.',
+  'players.deopNow': 'Remove OP too',
   'players.banTitle': 'Banned players ({count})',
   'players.banReasonPlaceholder': 'Ban reason (optional)...',
   'players.banEmpty': 'No banned players.',

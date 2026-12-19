@@ -215,6 +215,7 @@ export const vi = {
   'console.placeholderOff': 'Server chưa chạy...',
   'console.placeholderOn': 'Nhập lệnh Minecraft (vd: list, say Xin chao, op TenNguoiChoi) — dùng ↑ ↓ để xem lịch sử',
   'console.send': 'Gửi',
+  'console.restartedAt': '— Server đã khởi động lại lúc {time} —',
 
   // ---- Tạo server ----
   'create.title': 'Tạo Server Minecraft mới',
@@ -262,6 +263,7 @@ export const vi = {
   'server.crashAutoRestart': 'Đang tự động khởi động lại sau 5 giây...',
   'server.tryDownloadJava': 'Thử tải Java {major} đúng phiên bản',
   'server.startErrorTitle': 'Không thể khởi động server',
+  'server.paperOutdated': 'Bản Paper hiện tại chậm hơn bản ổn định mới nhất {count} bản phát hành (gợi ý cập nhật khi thuận tiện).',
   'server.ramUsage': 'RAM đang dùng',
   'server.ramReserved': 'Java giữ trước {gb} GB',
   'server.tabConsole': 'Console',
@@ -357,6 +359,9 @@ export const vi = {
   'players.opsEmpty': 'Chưa có OP nào.',
   'players.opRemoved': 'Đã gỡ quyền OP của {name}.',
   'players.deop': 'Gỡ OP',
+  'players.opBypassWhitelist': 'Là OP nên vẫn vào được dù không có trong whitelist',
+  'players.wlRemovedStillOp': 'Đã xóa {name} khỏi Whitelist, nhưng người này vẫn là OP nên vẫn vào được server.',
+  'players.deopNow': 'Bỏ OP luôn',
   'players.banTitle': 'Danh sách Ban ({count})',
   'players.banReasonPlaceholder': 'Lý do ban (tùy chọn)...',
   'players.banEmpty': 'Không có người chơi nào bị ban.',

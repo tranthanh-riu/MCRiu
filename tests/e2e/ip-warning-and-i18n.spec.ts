@@ -219,4 +219,55 @@ test.describe('A2 (IP Warning) & B6 (i18n VI/EN)', () => {
     await page.keyboard.type('My Fresh Server');
     await expect(nameInput).toHaveValue('My Fresh Server');
   });
+
+  test('Players: cảnh báo OP vẫn vào được khi bật whitelist & nút Bỏ OP luôn khi xoá khỏi whitelist', async () => {
+    ctx = await launchMcPanel((dataDir) => {
+      const serverDir = seedLocalServer(dataDir, {
+        id: 'paper-op-wl',
+        name: 'OpWhitelistTest',
+        type: 'paper',
+        mcVersion: '1.21.4',
+        port: 25565,
+      });
+      fs.writeFileSync(path.join(serverDir, 'server.properties'), 'server-port=25565\nwhite-list=true\n', 'utf8');
+      fs.writeFileSync(
+        path.join(serverDir, 'whitelist.json'),
+        JSON.stringify([{ uuid: '11111111-1111-1111-1111-111111111111', name: 'AdminGuy' }], null, 2),
+        'utf8'
+      );
+      fs.writeFileSync(
+        path.join(serverDir, 'ops.json'),
+        JSON.stringify(
+          [
+            { uuid: '11111111-1111-1111-1111-111111111111', name: 'AdminGuy', level: 4, bypassesPlayerLimit: false },
+            { uuid: '22222222-2222-2222-2222-222222222222', name: 'SneakyOp', level: 4, bypassesPlayerLimit: false },
+          ],
+          null,
+          2
+        ),
+        'utf8'
+      );
+    });
+
+    const { page } = ctx;
+    await page.locator('[data-testid="server-card"][data-server-id="paper-op-wl"]').click();
+    await page.getByTestId('tab-players').click();
+
+    // SneakyOp là OP nhưng không có trong whitelist -> hiện cảnh báo ngay
+    const badges = page.getByTestId('op-bypass-whitelist-badge');
+    await expect(badges).toHaveCount(1);
+    await expect(badges.first()).toContainText('Là OP nên vẫn vào được dù không có trong whitelist');
+
+    // Xoá AdminGuy (đang là OP) khỏi whitelist -> hiện thông báo + nút "Bỏ OP luôn"
+    await page.getByTestId('wl-remove-AdminGuy').click();
+    const notice = page.getByTestId('wl-removed-op-notice');
+    await expect(notice).toBeVisible();
+    await expect(notice).toContainText('AdminGuy');
+    await expect(badges).toHaveCount(2);
+
+    // Bấm "Bỏ OP luôn" -> gỡ OP của AdminGuy, chỉ còn 1 cảnh báo của SneakyOp
+    await page.getByTestId('wl-deop-now-btn').click();
+    await expect(notice).toBeHidden();
+    await expect(badges).toHaveCount(1);
+  });
 });

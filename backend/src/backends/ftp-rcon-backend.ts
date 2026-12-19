@@ -6,6 +6,7 @@ import { FtpFileAdapter } from './file-adapters/ftp.js';
 import { LocalFsAdapter } from './file-adapters/local-fs.js';
 import type { FileAdapter, ServerBackend, ServerCapabilities } from './types.js';
 import type { ConsoleLine, ServerEvent, ServerMetrics, ServerStatus } from '../services/server-manager.js';
+import { stripAnsi } from '../services/console-parser.js';
 
 const MAX_LOG_LINES = 1000;
 
@@ -114,7 +115,7 @@ export class FtpRconBackend implements ServerBackend {
   }
 
   private appendLog(text: string, stream: 'stdout' | 'stderr' | 'system'): void {
-    const line: ConsoleLine = { ts: Date.now(), text, stream };
+    const line: ConsoleLine = { ts: Date.now(), text: stripAnsi(text), stream };
     this.logs.push(line);
     if (this.logs.length > MAX_LOG_LINES) {
       this.logs.splice(0, this.logs.length - MAX_LOG_LINES);

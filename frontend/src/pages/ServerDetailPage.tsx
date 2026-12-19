@@ -5,6 +5,7 @@ import {
   ArrowLeft,
   Cpu,
   HardDrive,
+  Info,
   Play,
   RotateCw,
   Save,
@@ -64,6 +65,7 @@ export function ServerDetailPage({ serverId, onBack, onDeleted, onOpenJavaManage
     suggestJavaMajor?: number;
   } | null>(null);
   const [pluginErrors, setPluginErrors] = useState<PluginRuntimeError[]>([]);
+  const [paperBehindReleases, setPaperBehindReleases] = useState<number | null>(null);
   const [showEula, setShowEula] = useState(false);
   const [showBackupPrompt, setShowBackupPrompt] = useState(false);
   const [showDeleteModal, setShowDeleteModal] = useState(false);
@@ -96,6 +98,9 @@ export function ServerDetailPage({ serverId, onBack, onDeleted, onOpenJavaManage
       setServer(data.server);
       setStatus(data.server.status);
       setMetrics(data.server.metrics);
+      if (data.server.paperBehindReleases !== undefined) {
+        setPaperBehindReleases(data.server.paperBehindReleases ?? null);
+      }
       setEditName(data.server.name);
       setEditMinRam(data.server.minRamMb);
       setEditMaxRam(data.server.maxRamMb);
@@ -121,6 +126,7 @@ export function ServerDetailPage({ serverId, onBack, onDeleted, onOpenJavaManage
           setLogs(snap.logs.slice(-1000));
           setMetrics(snap.metrics);
           if (snap.pluginErrors) setPluginErrors(snap.pluginErrors);
+          if (snap.paperBehindReleases !== undefined) setPaperBehindReleases(snap.paperBehindReleases ?? null);
         }
       })
       .catch(() => {});
@@ -134,6 +140,7 @@ export function ServerDetailPage({ serverId, onBack, onDeleted, onOpenJavaManage
         setLogs(event.logs.slice(-1000));
         setMetrics(event.metrics);
         if (event.pluginErrors) setPluginErrors(event.pluginErrors);
+        if (event.paperBehindReleases !== undefined) setPaperBehindReleases(event.paperBehindReleases ?? null);
       } else if (event.type === 'log') {
         setLogs((prev) => [...prev.slice(-999), event.line]);
       } else if (event.type === 'status') {
@@ -164,6 +171,8 @@ export function ServerDetailPage({ serverId, onBack, onDeleted, onOpenJavaManage
         setShowEula(true);
       } else if (event.type === 'plugin_error') {
         setPluginErrors(event.pluginErrors);
+      } else if (event.type === 'paper_outdated') {
+        setPaperBehindReleases(event.behind);
       }
     });
   }, [serverId]);
@@ -462,6 +471,16 @@ export function ServerDetailPage({ serverId, onBack, onDeleted, onOpenJavaManage
       {error && (
         <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-3.5 text-sm text-rose-300">
           {error}
+        </div>
+      )}
+
+      {paperBehindReleases && paperBehindReleases > 0 && (
+        <div
+          data-testid="paper-outdated-notice"
+          className="flex items-center gap-2.5 rounded-xl border border-sky-500/25 bg-sky-500/10 px-4 py-2.5 text-xs text-sky-200"
+        >
+          <Info className="h-4 w-4 shrink-0 text-sky-400" />
+          <span>{t('server.paperOutdated', { count: paperBehindReleases })}</span>
         </div>
       )}
 

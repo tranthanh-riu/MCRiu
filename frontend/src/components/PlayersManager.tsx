@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Ban, Crown, RefreshCw, ShieldCheck, UserMinus, UserPlus, Users, X } from 'lucide-react';
+import { AlertTriangle, Ban, Crown, RefreshCw, ShieldCheck, UserMinus, UserPlus, Users, X } from 'lucide-react';
 import { ipc } from '../api/client';
 import type { ServerSummary } from '../types';
 import { useT } from '../i18n';
@@ -19,6 +19,7 @@ export function PlayersManager({ server }: { server: ServerSummary }) {
   const [state, setState] = useState<PlayersState | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
+  const [removedOpNotice, setRemovedOpNotice] = useState<string | null>(null);
 
   const [wlInput, setWlInput] = useState('');
   const [opInput, setOpInput] = useState('');
@@ -43,22 +44,47 @@ export function PlayersManager({ server }: { server: ServerSummary }) {
 
   const runAction = async (
     payload: { action: string; playerName?: string; reason?: string; enabled?: boolean },
-    successText: string
+    successText: string,
+    opts?: { keepRemovedOpNotice?: boolean }
   ) => {
     setError(null);
     setInfo(null);
+    if (!opts?.keepRemovedOpNotice) setRemovedOpNotice(null);
     try {
       const next = await ipc<PlayersState>('players:action', server.id, payload);
       setState(next);
-      setInfo(successText);
+      if (successText) setInfo(successText);
+      return next;
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
+      return null;
     }
   };
 
   if (!state) {
     return <div className="py-10 text-center text-sm text-slate-400">{t('players.loading')}</div>;
   }
+
+  const isInWhitelist = (name: string, uuid?: string) =>
+    state.whitelist.some(
+      (w) => (uuid && w.uuid && w.uuid === uuid) || w.name.toLowerCase() === name.toLowerCase()
+    );
+
+  const isOp = (name: string, uuid?: string) =>
+    state.ops.some(
+      (o) => (uuid && o.uuid && o.uuid === uuid) || o.name.toLowerCase() === name.toLowerCase()
+    );
+
+  const handleWhitelistRemove = async (w: { uuid: string; name: string }) => {
+    const stillOp = isOp(w.name, w.uuid);
+    const next = await runAction(
+      { action: 'whitelistRemove', playerName: w.name },
+      stillOp ? '' : t('players.wlRemoved', { name: w.name })
+    );
+    if (next && stillOp) {
+      setRemovedOpNotice(w.name);
+    }
+  };
 
   return (
     <div className="space-y-5">
@@ -72,6 +98,34 @@ export function PlayersManager({ server }: { server: ServerSummary }) {
         <div className="flex items-center justify-between rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-300">
           <span>{info}</span>
           <button onClick={() => setInfo(null)}><X className="h-4 w-4" /></button>
+        </div>
+      )}
+      {removedOpNotice && (
+        <div
+          data-testid="wl-removed-op-notice"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-200"
+        >
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="h-4 w-4 shrink-0 text-amber-400" />
+            <span>{t('players.wlRemovedStillOp', { name: removedOpNotice })}</span>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              data-testid="wl-deop-now-btn"
+              onClick={() => {
+                const name = removedOpNotice;
+                setRemovedOpNotice(null);
+                void runAction({ action: 'deop', playerName: name }, t('players.opRemoved', { name }));
+              }}
+              className="h-8 rounded-xl border border-rose-500/25 bg-rose-500/10 px-3 text-xs font-semibold text-rose-300 hover:bg-rose-500/20 whitespace-nowrap"
+            >
+              {t('players.deopNow')}
+            </button>
+            <button type="button" onClick={() => setRemovedOpNotice(null)} title={t('common.close')}>
+              <X className="h-4 w-4 text-amber-300" />
+            </button>
+          </div>
         </div>
       )}
 
@@ -196,7 +250,8 @@ export function PlayersManager({ server }: { server: ServerSummary }) {
                 >
                   <span className="text-slate-200">{w.name}</span>
                   <button
-                    onClick={() => runAction({ action: 'whitelistRemove', playerName: w.name }, t('players.wlRemoved', { name: w.name }))}
+                    data-testid={`wl-remove-${w.name}`}
+                    onClick={() => void handleWhitelistRemove(w)}
                     className="text-rose-400 hover:text-rose-300"
                     title={t('players.wlRemoveTip')}
                   >
@@ -244,22 +299,36 @@ export function PlayersManager({ server }: { server: ServerSummary }) {
             {state.ops.length === 0 ? (
               <p className="text-xs text-slate-500">{t('players.opsEmpty')}</p>
             ) : (
-              state.ops.map((o) => (
-                <div
-                  key={o.name}
-                  className="flex items-center justify-between rounded-lg border border-slate-800 bg-slate-950/60 px-3 py-2 text-xs"
-                >
-                  <span className="text-slate-200">
-                    {o.name} <span className="text-slate-500">(lv {o.level})</span>
-                  </span>
-                  <button
-                    onClick={() => runAction({ action: 'deop', playerName: o.name }, t('players.opRemoved', { name: o.name }))}
-                    className="text-rose-400 hover:text-rose-300"
+              state.ops.map((o) => {
+                const bypassesWhitelist = state.whitelistEnabled && !isInWhitelist(o.name, o.uuid);
+                return (
+                  <div
+                    key={o.name}
+                    className="space-y-1.5 rounded-lg border border-slate-800 bg-slate-950/60 px-3 py-2 text-xs"
                   >
-                    {t('players.deop')}
-                  </button>
-                </div>
-              ))
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-slate-200">
+                        {o.name} <span className="text-slate-500">(lv {o.level})</span>
+                      </span>
+                      <button
+                        onClick={() => runAction({ action: 'deop', playerName: o.name }, t('players.opRemoved', { name: o.name }))}
+                        className="text-rose-400 hover:text-rose-300 whitespace-nowrap"
+                      >
+                        {t('players.deop')}
+                      </button>
+                    </div>
+                    {bypassesWhitelist && (
+                      <div
+                        data-testid="op-bypass-whitelist-badge"
+                        className="flex items-center gap-1.5 rounded-md bg-amber-500/10 px-2 py-1 text-[11px] text-amber-300 ring-1 ring-amber-500/25"
+                      >
+                        <AlertTriangle className="h-3 w-3 shrink-0 text-amber-400" />
+                        <span>{t('players.opBypassWhitelist')}</span>
+                      </div>
+                    )}
+                  </div>
+                );
+              })
             )}
           </div>
         </div>

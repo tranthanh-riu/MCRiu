@@ -27,6 +27,7 @@ export interface ParsedConsoleEffects {
   pluginError?: ParsedPluginError;
   modDependencyLine?: string;
   modDependencyStart?: boolean;
+  paperOutdated?: { behind: number };
 }
 
 export interface ConsoleParserContext {
@@ -35,7 +36,14 @@ export interface ConsoleParserContext {
   capturingModIssue?: boolean;
 }
 
-const ANSI_RE = /\x1b\[[0-9;]*m/g;
+// Khớp chuỗi thoát ANSI chuẩn (CSI/OSC) và cả mã màu SGR bị mất ký tự ESC (ví dụ [38;5;11m, [0m, [1;31m)
+const ANSI_RE = /(?:\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-Z\\-_]|\[\d{1,3}(?:;\d{1,3})*m)/g;
+
+export function stripAnsi(text: string): string {
+  return text.replace(ANSI_RE, '');
+}
+
+const PAPER_OUTDATED_RE = /(\d+)\s+(?:release|version|build)s?(?:\(s\))?\s+behind(?:\s+the\s+latest\s+stable\s+release)?/i;
 
 // Paper: [12:34:56 INFO]: Name joined the game
 const PAPER_JOIN_LEFT_RE =
@@ -71,7 +79,7 @@ export function buildPortInUseMessage(port: number): string {
 }
 
 export function parseConsoleLine(rawLine: string, ctx: ConsoleParserContext): ParsedConsoleEffects {
-  const clean = rawLine.replace(ANSI_RE, '').trimEnd();
+  const clean = stripAnsi(rawLine).trimEnd();
   const effects: ParsedConsoleEffects = {};
 
   // 1. Server ready ("Done (...)! For help, type "help"")
@@ -188,6 +196,15 @@ export function parseConsoleLine(rawLine: string, ctx: ConsoleParserContext): Pa
         : fabricInstallMatch[1];
     } else if (fabricRequiresMatch) {
       effects.modDependencyLine = fabricRequiresMatch[1];
+    }
+  }
+
+  // 8. Paper / Purpur outdated version notice (informational only, no auto-update)
+  const outdatedMatch = clean.match(PAPER_OUTDATED_RE);
+  if (outdatedMatch) {
+    const behind = Number(outdatedMatch[1]);
+    if (Number.isFinite(behind) && behind > 0) {
+      effects.paperOutdated = { behind };
     }
   }
 

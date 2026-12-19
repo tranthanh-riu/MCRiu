@@ -1,7 +1,7 @@
 {
   "name": "mcriu",
   "productName": "MCRiu",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "Ứng dụng quản lý server Minecraft Java Edition tự host",
   "author": "MCRiu",
   "repository": "https://github.com/tranthanh-riu/MCRiu",

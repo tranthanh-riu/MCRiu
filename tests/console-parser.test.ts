@@ -4,10 +4,10 @@ import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { parseConsoleLine } from '../backend/src/services/console-parser.js';
+import { parseConsoleLine, stripAnsi } from '../backend/src/services/console-parser.js';
 import { setDataDir } from '../backend/src/config.js';
 import { updateStore } from '../backend/src/db/store.js';
-import { getServer, startServer } from '../backend/src/services/server-manager.js';
+import { formatRestartDivider, getServer, startServer } from '../backend/src/services/server-manager.js';
 
 test('parseConsoleLine: Paper and Vanilla/Fabric/Forge join & left + Geyser prefixes', () => {
   // Paper format
@@ -211,4 +211,49 @@ test('startServer integration: rejects with clear Vietnamese error when port is 
     await new Promise<void>((resolve) => blocker.close(() => resolve()));
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+});
+
+test('stripAnsi: removes standard ANSI sequences and orphaned SGR codes without ESC', () => {
+  // 256-color + reset with ESC
+  assert.equal(
+    stripAnsi('[11:40:01 INFO]: \x1b[38;5;11m__1____ joined the game\x1b[0m'),
+    '[11:40:01 INFO]: __1____ joined the game'
+  );
+  // Bold red with ESC
+  assert.equal(stripAnsi('\x1b[1;31mERROR: something failed\x1b[0m'), 'ERROR: something failed');
+  // Lost ESC character (only [38;5;11m and [0m remain)
+  assert.equal(
+    stripAnsi('[11:40:01 INFO]: [38;5;11m__1____ joined the game[0m'),
+    '[11:40:01 INFO]: __1____ joined the game'
+  );
+  assert.equal(stripAnsi('[1;31mFatal[0m'), 'Fatal');
+  // Normal Minecraft brackets are preserved untouched
+  assert.equal(stripAnsi('[11:40:01 INFO]: [Server] Hello [world] [0]'), '[11:40:01 INFO]: [Server] Hello [world] [0]');
+
+  // parseConsoleLine works on both escaped and ESC-lost ANSI lines
+  assert.equal(
+    parseConsoleLine('[11:40:01 INFO]: [38;5;11m__1____ joined the game[0m', { port: 25565 }).playerJoined,
+    '__1____'
+  );
+  assert.equal(
+    parseConsoleLine('[11:40:01 INFO]: \x1b[38;5;11m__1____ joined the game\x1b[0m', { port: 25565 }).playerJoined,
+    '__1____'
+  );
+});
+
+test('parseConsoleLine: detects Paper outdated release notice', () => {
+  const res = parseConsoleLine(
+    '[11:40:01 INFO]: *** You are running a version of Paper that is 6 release(s) behind the latest stable release. ***',
+    { port: 25565 }
+  );
+  assert.deepEqual(res.paperOutdated, { behind: 6 });
+
+  const clean = parseConsoleLine('[11:40:01 INFO]: Done (4.200s)! For help, type "help"', { port: 25565 });
+  assert.equal(clean.paperOutdated, undefined);
+});
+
+test('formatRestartDivider: formats Vietnamese and English restart divider lines', () => {
+  const ts = new Date(2026, 11, 19, 9, 5, 0).getTime();
+  assert.equal(formatRestartDivider(ts, 'vi'), '— Server đã khởi động lại lúc 09:05 —');
+  assert.equal(formatRestartDivider(ts, 'en'), '— Server restarted at 09:05 —');
 });

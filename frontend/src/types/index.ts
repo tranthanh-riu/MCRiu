@@ -59,6 +59,7 @@ export interface ServerSummary {
   installProgress?: number;
   lastError?: string | null;
   pluginErrors?: PluginRuntimeError[];
+  paperBehindReleases?: number | null;
   metrics: ServerMetrics;
   createdAt: string;
 }
@@ -67,6 +68,7 @@ export interface ConsoleLine {
   ts: number;
   text: string;
   stream: 'stdout' | 'stderr' | 'system';
+  kind?: 'restart-divider';
 }
 
 export interface JavaInstallation {
@@ -103,10 +105,12 @@ export type WsEvent =
       metrics: ServerMetrics;
       lastError?: string | null;
       pluginErrors?: PluginRuntimeError[];
+      paperBehindReleases?: number | null;
     }
   | { type: 'log'; line: ConsoleLine }
   | { type: 'status'; status: ServerStatus; lastError?: string | null; installMessage?: string; installProgress?: number }
   | { type: 'metrics'; metrics: ServerMetrics }
   | { type: 'crash'; message: string; willAutoRestart: boolean; suggestJavaMajor?: number }
   | { type: 'eula_required'; message: string }
-  | { type: 'plugin_error'; pluginErrors: PluginRuntimeError[] };
+  | { type: 'plugin_error'; pluginErrors: PluginRuntimeError[] }
+  | { type: 'paper_outdated'; behind: number | null };

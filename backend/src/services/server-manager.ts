@@ -4,13 +4,14 @@ import path from 'node:path';
 import { spawn, execFile, type ChildProcess } from 'node:child_process';
 import { v4 as uuidv4 } from 'uuid';
 import { ensureDataDirs, getServersDir } from '../config.js';
-import { readStore, updateStore, type StoredServer } from '../db/store.js';
+import { getSetting, readStore, updateStore, type StoredServer } from '../db/store.js';
 import { downloadFile } from '../utils/http.js';
 import { pingMinecraftServer } from '../utils/mc-ping.js';
 import { clearProcessSample, getProcessStats, shutdownProcessStatsWorker } from '../utils/process-stats.js';
 import {
   buildPortInUseMessage,
   parseConsoleLine,
+  stripAnsi,
   type ParsedFatalError,
 } from './console-parser.js';
 import { ensureJavaForVersion } from './java-service.js';
@@ -71,6 +72,7 @@ export interface ServerSummary {
   installProgress?: number;
   lastError?: string | null;
   pluginErrors?: PluginRuntimeError[];
+  paperBehindReleases?: number | null;
   metrics: ServerMetrics;
   createdAt: string;
 }
@@ -79,6 +81,7 @@ export interface ConsoleLine {
   ts: number;
   text: string;
   stream: 'stdout' | 'stderr' | 'system';
+  kind?: 'restart-divider';
 }
 
 export type ServerEvent =
@@ -89,13 +92,15 @@ export type ServerEvent =
       metrics: ServerMetrics;
       lastError?: string | null;
       pluginErrors?: PluginRuntimeError[];
+      paperBehindReleases?: number | null;
     }
   | { type: 'log'; line: ConsoleLine }
   | { type: 'status'; status: ServerStatus; lastError?: string | null; installMessage?: string; installProgress?: number }
   | { type: 'metrics'; metrics: ServerMetrics }
   | { type: 'crash'; message: string; willAutoRestart: boolean; suggestJavaMajor?: number }
   | { type: 'eula_required'; message: string }
-  | { type: 'plugin_error'; pluginErrors: PluginRuntimeError[] };
+  | { type: 'plugin_error'; pluginErrors: PluginRuntimeError[] }
+  | { type: 'paper_outdated'; behind: number | null };
 
 interface RuntimeState {
   status: ServerStatus;
@@ -118,6 +123,7 @@ interface RuntimeState {
   lastError: string | null;
   fatalError: ParsedFatalError | null;
   pluginErrors: PluginRuntimeError[];
+  paperBehindReleases: number | null;
   capturingModIssue: boolean;
   missingMods: string[];
   reachedRunning: boolean;
@@ -177,6 +183,7 @@ function getRuntime(serverId: string, maxRamMb = 2048): RuntimeState {
       lastError: null,
       fatalError: null,
       pluginErrors: [],
+      paperBehindReleases: null,
       capturingModIssue: false,
       missingMods: [],
       reachedRunning: false,
@@ -211,9 +218,25 @@ function broadcast(serverId: string, event: ServerEvent): void {
 
 registerBackendEventEmitter(broadcast);
 
-function appendLog(serverId: string, text: string, stream: 'stdout' | 'stderr' | 'system'): void {
+export function formatRestartDivider(ts = Date.now(), lang = getSetting('language', 'vi')): string {
+  const d = new Date(ts);
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mm = String(d.getMinutes()).padStart(2, '0');
+  return lang === 'en'
+    ? `— Server restarted at ${hh}:${mm} —`
+    : `— Server đã khởi động lại lúc ${hh}:${mm} —`;
+}
+
+function appendLog(
+  serverId: string,
+  text: string,
+  stream: 'stdout' | 'stderr' | 'system',
+  kind?: ConsoleLine['kind']
+): void {
   const rt = getRuntime(serverId);
-  const line: ConsoleLine = { ts: Date.now(), text, stream };
+  const ts = Date.now();
+  const cleanText = stripAnsi(text);
+  const line: ConsoleLine = kind ? { ts, text: cleanText, stream, kind } : { ts, text: cleanText, stream };
   rt.logs.push(line);
   if (rt.logs.length > MAX_LOG_LINES) {
     rt.logs.splice(0, rt.logs.length - MAX_LOG_LINES);
@@ -310,6 +333,7 @@ function toSummary(row: StoredServer): ServerSummary {
     installProgress: rt.installProgress,
     lastError: rt.lastError,
     pluginErrors: [...rt.pluginErrors],
+    paperBehindReleases: rt.paperBehindReleases,
     metrics: { ...rt.metrics },
     createdAt: row.createdAt,
   };
@@ -346,6 +370,7 @@ export function getServerSnapshot(serverId: string): ServerEvent {
     metrics: { ...rt.metrics },
     lastError: rt.lastError,
     pluginErrors: [...rt.pluginErrors],
+    paperBehindReleases: rt.paperBehindReleases,
   };
 }
 
@@ -815,10 +840,16 @@ function parseConsoleLineForState(serverId: string, rt: RuntimeState, line: stri
     }
   }
 
+  // Informational Paper/Purpur outdated release notice
+  if (effects.paperOutdated && rt.paperBehindReleases !== effects.paperOutdated.behind) {
+    rt.paperBehindReleases = effects.paperOutdated.behind;
+    broadcast(serverId, { type: 'paper_outdated', behind: rt.paperBehindReleases });
+  }
+
   return hideFromConsole;
 }
 
-export async function startServer(serverId: string): Promise<ServerSummary> {
+export async function startServer(serverId: string, opts?: { isRestart?: boolean }): Promise<ServerSummary> {
   const row = getServerRow(serverId);
   if (!row) throw new Error('Không tìm thấy server.');
   if (isRemoteServer(row)) {
@@ -872,6 +903,7 @@ export async function startServer(serverId: string): Promise<ServerSummary> {
   rt.requiredJavaMajor = null;
   rt.fatalError = null;
   rt.pluginErrors = [];
+  rt.paperBehindReleases = null;
   rt.capturingModIssue = false;
   rt.missingMods = [];
   rt.suppressNextTpsLine = false;
@@ -879,6 +911,10 @@ export async function startServer(serverId: string): Promise<ServerSummary> {
   rt.onlineSet.clear();
   rt.metrics = createEmptyMetrics(row.maxRamMb);
   broadcast(serverId, { type: 'plugin_error', pluginErrors: [] });
+  broadcast(serverId, { type: 'paper_outdated', behind: null });
+  if (opts?.isRestart) {
+    appendLog(serverId, formatRestartDivider(), 'system', 'restart-divider');
+  }
   setStatus(serverId, 'starting', null);
 
   // Resolve Java binary (uses managed/launcher/system Java; accepts newer Java for MC >= 1.17 non-Forge; downloads only if needed)
@@ -1068,7 +1104,7 @@ export async function startServer(serverId: string): Promise<ServerSummary> {
       appendLog(serverId, '[Panel] Server đã dừng, đang khởi động lại...', 'system');
       setStatus(serverId, 'stopped', null);
       setTimeout(() => {
-        startServer(serverId).catch((e) => {
+        startServer(serverId, { isRestart: true }).catch((e) => {
           appendLog(serverId, `[Panel] Lỗi khi khởi động lại: ${e.message}`, 'stderr');
         });
       }, 1000);
@@ -1197,7 +1233,7 @@ export async function restartServer(serverId: string): Promise<ServerSummary> {
   }
   const rt = runtimes.get(serverId);
   if (!rt || !rt.process) {
-    return startServer(serverId);
+    return startServer(serverId, { isRestart: Boolean(rt && rt.logs.length > 0) });
   }
   rt.stopRequested = true;
   rt.restartRequested = true;
