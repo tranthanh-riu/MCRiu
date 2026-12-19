@@ -21,28 +21,6 @@
 
 ---
 
-## Ra bản mới (dành cho chủ dự án)
-Mỗi khi bạn muốn phát hành bản cập nhật mới cho mọi người, chỉ cần làm đúng 4 bước sau:
-
-1. Mở file `package.json`, sửa dòng `"version"` lên số mới (ví dụ từ `"1.0.0"` thành `"1.0.1"`).
-2. Lưu thay đổi vào git:
-   ```bash
-   git add package.json
-   git commit -m "Release v1.0.1"
-   ```
-3. Gắn nhãn phiên bản (tag) rồi đẩy lên GitHub:
-   ```bash
-   git tag v1.0.1
-   git push && git push --tags
-   ```
-4. Mở tab **Actions** trên GitHub (`https://github.com/tranthanh-riu/MCRiu/actions`) và đợi quy trình **Release Windows Installer** chạy xong (khoảng 3–5 phút).
-   - GitHub sẽ tự đóng gói `MCRiu-Setup-1.0.1.exe`, `.blockmap` và `latest.yml` rồi đăng lên mục **Releases**.
-   - Bạn bè đang dùng MCRiu sẽ tự động thấy chấm xanh ở mục **Cài đặt → Cập nhật ứng dụng** để tải và cài bản mới chỉ với 1 cú bấm.
-
-> **Lưu ý:** App chưa ký số nên khi bạn bè tải bộ cài về cài **lần đầu tiên**, Windows SmartScreen có thể cảnh báo. Khi cập nhật bằng nút **Cập nhật ứng dụng** bên trong MCRiu thì sẽ **không** bị SmartScreen chặn.
-
----
-
 ## Phát triển & Đóng gói từ mã nguồn
 Yêu cầu Node.js LTS (20+):
 

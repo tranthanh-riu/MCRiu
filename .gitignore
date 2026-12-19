@@ -19,3 +19,6 @@ secrets.enc.json
 .secret_key
 .DS_Store
 Thumbs.db
+
+# Ghi chú riêng của chủ dự án (không đưa lên GitHub)
+RELEASING.md
