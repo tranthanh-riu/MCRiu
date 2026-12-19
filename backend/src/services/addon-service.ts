@@ -3,6 +3,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { v4 as uuidv4 } from 'uuid';
 import { getAdmZip, getToml, getYaml } from '../utils/lazy-modules.js';
+import { getCurseforgeKey } from '../db/secrets.js';
 import { getSetting, readStore, updateStore } from '../db/store.js';
 import { getServer, getServerDir, getServerRow, listServers } from './server-manager.js';
 import { getFileAdapter, isRemoteServer } from '../backends/registry.js';
@@ -600,7 +601,7 @@ export async function searchAddons(
   const sort = params.sort || 'downloads';
   const limit = Math.min(30, Math.max(5, params.limit || 15));
   const offset = Math.max(0, params.offset || 0);
-  const cfKey = getSetting('curseforge_api_key', '').trim();
+  const cfKey = getCurseforgeKey();
 
   const results: SearchResultItem[] = [];
 
@@ -1046,7 +1047,7 @@ export async function installFromProvider(
       compatibility: found?.compatibility || { severity: 'ok', messages: ['Đã cài đặt.'], missingDependencies: [] },
     });
   } else if (opts.source === 'curseforge') {
-    const cfKey = getSetting('curseforge_api_key', '').trim();
+    const cfKey = getCurseforgeKey();
     if (!cfKey) throw new Error('Chưa nhập CurseForge API key trong Cài đặt Panel.');
 
     const filesRes = await fetchJson<{
@@ -1462,7 +1463,7 @@ async function installZipBundle(
         files?: Array<{ projectID: number; fileID: number }>;
       };
       if (Array.isArray(manifest.files)) {
-        const cfKey = getSetting('curseforge_api_key', '').trim();
+        const cfKey = getCurseforgeKey();
         if (!cfKey) {
           throw new Error('Đây là CurseForge Modpack. Vui lòng nhập CurseForge API key trong Cài đặt Panel để tải mod.');
         }

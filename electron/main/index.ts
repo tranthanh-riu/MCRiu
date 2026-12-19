@@ -7,6 +7,7 @@ import { autoUpdater } from 'electron-updater';
 import { setDataDir } from '../../backend/src/config.js';
 import { migrateLegacyDataDir } from '../../backend/src/services/data-migration.js';
 import { registerSafeStorage } from '../../backend/src/db/secrets.js';
+import { runUpgradeCleanup } from '../../backend/src/services/upgrade-cleanup.js';
 import { getSetting, setSetting } from '../../backend/src/db/store.js';
 import {
   countRunningServers,
@@ -495,6 +496,22 @@ function setupAutoUpdater(): void {
 
 app.whenReady().then(() => {
   registerSafeStorage(safeStorage);
+  // Dọn dẹp sau khi cập nhật (chạy nền, không chặn mở cửa sổ; khi chạy test với MC_DATA_DIR không đụng LOCALAPPDATA thật)
+  const localAppDataForCleanup = customDataDir
+    ? path.join(resolvedDataDir, '_localAppData')
+    : process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
+  void runUpgradeCleanup(
+    {
+      appData: customDataDir ? path.join(resolvedDataDir, '_appData') : app.getPath('appData'),
+      localAppData: localAppDataForCleanup,
+      userData: resolvedDataDir,
+      installDir: path.dirname(process.execPath),
+      isUpdateDownloading: () => updateState.status === 'downloading',
+    },
+    app.getVersion()
+  ).catch((err) => {
+    console.warn('[upgrade-cleanup] Lỗi ngoài dự kiến:', err instanceof Error ? err.message : String(err));
+  });
   initAllBackupSchedules();
   setPlayitBinaryPath(findPlayitBinary());
   initPlayit();

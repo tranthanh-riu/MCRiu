@@ -94,6 +94,18 @@ export const en: Record<MessageKey, string> = {
   'settings.cfKey': 'CurseForge API key (optional)',
   'settings.cfKeyPlaceholder': 'Enter an API key to search and install CurseForge modpacks',
   'settings.cfKeyDesc': 'Modrinth and Hangar work for free without an API key.',
+  'settings.cfGuide': 'Get your key from CurseForge Console. New keys require an application and approval (a few days) before they work.',
+  'settings.cfLinkConsole': 'CurseForge Console (view/copy key)',
+  'settings.cfLinkDocs': 'Getting Started & request key',
+  'settings.cfTest': 'Test key',
+  'settings.cfDelete': 'Delete key',
+  'settings.cfDeleteConfirmTitle': 'Delete CurseForge API key?',
+  'settings.cfDeleteConfirmMsg': 'MC RIU will not be able to search or download CurseForge mods until you enter a key again.',
+  'settings.cfDeleted': 'CurseForge API key deleted.',
+  'settings.cfTestOk': 'Key works',
+  'settings.cfTestInvalid': 'Key is invalid or not yet approved — check CurseForge Console',
+  'settings.cfTestNetwork': 'Could not connect to CurseForge',
+  'settings.cfTestEmpty': 'Enter or save a key before testing.',
   'settings.save': 'Save settings',
 
   // ---- Shortcuts ----
@@ -758,4 +770,6 @@ export const en: Record<MessageKey, string> = {
   'addons.skip': 'Skip',
   'addons.keepBoth': 'Keep both',
   'addons.replaceOld': 'Replace old',
+  'error.SAFE_STORAGE_UNAVAILABLE':
+    'Secure system encryption (safeStorage) is unavailable, so the CurseForge API key cannot be saved safely.',
 };

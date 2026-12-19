@@ -8,6 +8,7 @@ import {
   getJavaDownloadStatuses,
 } from '../services/java-service.js';
 import { getSetting, setSetting } from '../db/database.js';
+import { hasCurseforgeKey, setCurseforgeKey } from '../db/secrets.js';
 import { DEFAULT_HOST, DEFAULT_PORT } from '../config.js';
 
 export async function registerSystemRoutes(app: FastifyInstance): Promise<void> {
@@ -57,8 +58,8 @@ export async function registerSystemRoutes(app: FastifyInstance): Promise<void> 
       panelPort: Number(getSetting('panel_port', String(DEFAULT_PORT))),
       allowExternalAccess: getSetting('bind_host', DEFAULT_HOST) === '0.0.0.0',
       maxUploadMb: Number(getSetting('max_upload_mb', '500')),
-      curseforgeApiKey: getSetting('curseforge_api_key', '') ? '••••••••' : '',
-      hasCurseforgeKey: Boolean(getSetting('curseforge_api_key', '').trim()),
+      curseforgeApiKey: hasCurseforgeKey() ? '••••••••' : '',
+      hasCurseforgeKey: hasCurseforgeKey(),
     };
   });
 
@@ -79,14 +80,14 @@ export async function registerSystemRoutes(app: FastifyInstance): Promise<void> 
       setSetting('max_upload_mb', String(body.maxUploadMb));
     }
     if (typeof body?.curseforgeApiKey === 'string' && body.curseforgeApiKey !== '••••••••') {
-      setSetting('curseforge_api_key', body.curseforgeApiKey.trim());
+      setCurseforgeKey(body.curseforgeApiKey);
     }
     return {
       bindHost: getSetting('bind_host', DEFAULT_HOST),
       panelPort: Number(getSetting('panel_port', String(DEFAULT_PORT))),
       allowExternalAccess: getSetting('bind_host', DEFAULT_HOST) === '0.0.0.0',
       maxUploadMb: Number(getSetting('max_upload_mb', '500')),
-      hasCurseforgeKey: Boolean(getSetting('curseforge_api_key', '').trim()),
+      hasCurseforgeKey: hasCurseforgeKey(),
       restartRequired: typeof body?.allowExternalAccess === 'boolean' || typeof body?.panelPort === 'number',
     };
   });

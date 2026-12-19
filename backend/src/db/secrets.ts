@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { ensureDataDirs, getDataDir } from '../config.js';
+import { deleteSetting, getSetting, readStore, updateStore } from './store.js';
 
 export interface ServerSecretBundle {
   rconPassword?: string;
@@ -25,7 +26,7 @@ interface SafeStorageLike {
 
 let electronSafeStorage: SafeStorageLike | null = null;
 
-export function registerSafeStorage(storage: SafeStorageLike): void {
+export function registerSafeStorage(storage: SafeStorageLike | null): void {
   electronSafeStorage = storage;
 }
 
@@ -158,4 +159,91 @@ export function getServerSecretFlags(serverId: string): {
     hasSshPrivateKey: Boolean(s.sshPrivateKey),
     hasPterodactylApiKey: Boolean(s.pterodactylApiKey),
   };
+}
+
+// ==================== CurseForge API Key (mã hoá bằng Electron safeStorage) ====================
+
+const CURSEFORGE_KEY_PLAIN = 'curseforge_api_key';
+const CURSEFORGE_KEY_ENC = 'curseforge_api_key_enc';
+
+function makeSafeStorageUnavailableError(): Error & { code: string } {
+  const err = new Error(
+    'Hệ thống mã hoá bảo mật (safeStorage) không khả dụng nên không thể lưu CurseForge API key an toàn.'
+  ) as Error & { code: string };
+  err.code = 'SAFE_STORAGE_UNAVAILABLE';
+  return err;
+}
+
+/**
+ * Lưu CurseForge API key dạng đã mã hoá bằng Electron safeStorage.
+ * Truyền chuỗi rỗng sẽ xoá key. Nếu safeStorage không khả dụng -> báo lỗi, KHÔNG lưu chữ thường.
+ */
+export function setCurseforgeKey(rawKey: string): void {
+  const trimmed = rawKey.trim();
+  if (!trimmed) {
+    updateStore((store) => {
+      delete store.settings[CURSEFORGE_KEY_ENC];
+      delete store.settings[CURSEFORGE_KEY_PLAIN];
+    });
+    return;
+  }
+  if (!electronSafeStorage || !electronSafeStorage.isEncryptionAvailable()) {
+    throw makeSafeStorageUnavailableError();
+  }
+  const cipherB64 = electronSafeStorage.encryptString(trimmed).toString('base64');
+  updateStore((store) => {
+    store.settings[CURSEFORGE_KEY_ENC] = cipherB64;
+    delete store.settings[CURSEFORGE_KEY_PLAIN];
+  });
+}
+
+/** Đọc CurseForge API key đã giải mã (chỉ dùng nội bộ backend, KHÔNG gửi sang renderer). */
+export function getCurseforgeKey(): string {
+  const enc = getSetting(CURSEFORGE_KEY_ENC, '').trim();
+  if (enc) {
+    if (!electronSafeStorage || !electronSafeStorage.isEncryptionAvailable()) {
+      return '';
+    }
+    try {
+      return electronSafeStorage.decryptString(Buffer.from(enc, 'base64')).trim();
+    } catch {
+      return '';
+    }
+  }
+  // Tạm đọc bản chữ thường cũ nếu bước chuyển đổi chưa chạy thành công
+  return getSetting(CURSEFORGE_KEY_PLAIN, '').trim();
+}
+
+/** Kiểm tra đã có CurseForge API key hay chưa (an toàn để gửi sang UI). */
+export function hasCurseforgeKey(): boolean {
+  const enc = getSetting(CURSEFORGE_KEY_ENC, '').trim();
+  if (enc) return true;
+  return Boolean(getSetting(CURSEFORGE_KEY_PLAIN, '').trim());
+}
+
+/**
+ * Chuyển key CurseForge cũ dạng chữ thường sang dạng đã mã hoá rồi xoá bản chữ thường khỏi store.json.
+ * Nếu safeStorage không khả dụng hoặc lỗi -> giữ nguyên bản cũ và ném lỗi để lần sau thử lại.
+ */
+export function migratePlaintextCurseforgeKey(): boolean {
+  const store = readStore();
+  const hasPlainProp = Object.prototype.hasOwnProperty.call(store.settings, CURSEFORGE_KEY_PLAIN);
+  if (!hasPlainProp) return false;
+
+  const plain = (store.settings[CURSEFORGE_KEY_PLAIN] || '').trim();
+  if (!plain) {
+    deleteSetting(CURSEFORGE_KEY_PLAIN);
+    return false;
+  }
+
+  if (!electronSafeStorage || !electronSafeStorage.isEncryptionAvailable()) {
+    throw makeSafeStorageUnavailableError();
+  }
+
+  const cipherB64 = electronSafeStorage.encryptString(plain).toString('base64');
+  updateStore((st) => {
+    st.settings[CURSEFORGE_KEY_ENC] = cipherB64;
+    delete st.settings[CURSEFORGE_KEY_PLAIN];
+  });
+  return true;
 }

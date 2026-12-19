@@ -96,6 +96,18 @@ export const vi = {
   'settings.cfKey': 'CurseForge API Key (tùy chọn)',
   'settings.cfKeyPlaceholder': 'Nhập API key để bật tìm kiếm & cài modpack CurseForge',
   'settings.cfKeyDesc': 'Modrinth và Hangar hoạt động miễn phí không cần API key.',
+  'settings.cfGuide': 'Lấy key tại CurseForge Console. Key mới cần nộp đơn và được duyệt (vài ngày) mới dùng được.',
+  'settings.cfLinkConsole': 'CurseForge Console (xem/copy key)',
+  'settings.cfLinkDocs': 'Hướng dẫn & đơn xin key',
+  'settings.cfTest': 'Kiểm tra key',
+  'settings.cfDelete': 'Xoá key',
+  'settings.cfDeleteConfirmTitle': 'Xoá CurseForge API key?',
+  'settings.cfDeleteConfirmMsg': 'App sẽ không tìm và tải được mod từ CurseForge cho tới khi bạn nhập lại key.',
+  'settings.cfDeleted': 'Đã xoá CurseForge API key.',
+  'settings.cfTestOk': 'Key dùng được',
+  'settings.cfTestInvalid': 'Key chưa được duyệt hoặc sai, hãy kiểm tra trên CurseForge Console',
+  'settings.cfTestNetwork': 'Không kết nối được CurseForge',
+  'settings.cfTestEmpty': 'Hãy nhập hoặc lưu key trước khi kiểm tra.',
   'settings.save': 'Lưu cài đặt',
 
   // ---- Lối tắt ----
@@ -761,6 +773,8 @@ export const vi = {
   'addons.skip': 'Bỏ qua',
   'addons.keepBoth': 'Giữ cả hai',
   'addons.replaceOld': 'Thay thế bản cũ',
+  'error.SAFE_STORAGE_UNAVAILABLE':
+    'Hệ thống mã hoá bảo mật (safeStorage) không khả dụng nên không thể lưu CurseForge API key an toàn.',
 } as const;
 
 export type MessageKey = keyof typeof vi;

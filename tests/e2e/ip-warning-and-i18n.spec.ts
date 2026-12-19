@@ -270,4 +270,73 @@ test.describe('A2 (IP Warning) & B6 (i18n VI/EN)', () => {
     await expect(notice).toBeHidden();
     await expect(badges).toHaveCount(1);
   });
+
+  test('Settings: CurseForge links gọi openExternal đúng URL & nút Kiểm tra key (200 / 403) + mã hoá key', async () => {
+    ctx = await launchMcPanel();
+
+    // Mock shell.openExternal (ghi lại URL đã gọi) và mock fetch cho api.curseforge.com
+    await ctx.app.evaluate(({ shell }) => {
+      const g = globalThis as Record<string, unknown>;
+      g.__openedExternalUrls = [] as string[];
+      shell.openExternal = async (url: string) => {
+        (g.__openedExternalUrls as string[]).push(url);
+      };
+
+      const origFetch = globalThis.fetch;
+      g.__cfMockStatus = 200;
+      globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const u = String(input);
+        if (u.startsWith('https://api.curseforge.com/v1/games/432')) {
+          const status = Number(g.__cfMockStatus ?? 200);
+          return new Response(JSON.stringify({ data: { id: 432 } }), {
+            status,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        return origFetch(input, init);
+      }) as typeof fetch;
+    });
+
+    const { page } = ctx;
+    await page.getByRole('button', { name: 'Cài đặt' }).first().click();
+    await page.getByTestId('cf-key-input').waitFor({ state: 'visible' });
+
+    // 1. Bấm 2 link hướng dẫn -> mở đúng URL qua shell.openExternal
+    await page.getByTestId('cf-link-console').click();
+    await page.getByTestId('cf-link-docs').click();
+    const openedUrls = await ctx.app.evaluate(
+      () => (globalThis as Record<string, unknown>).__openedExternalUrls as string[]
+    );
+    expect(openedUrls).toEqual(['https://console.curseforge.com/', 'https://docs.curseforge.com/rest-api/']);
+
+    // 2. Nhập key và bấm Kiểm tra key khi API trả 200
+    await page.getByTestId('cf-key-input').fill('test-cf-secret-key-999');
+    await page.getByTestId('cf-test-btn').click();
+    await expect(page.getByTestId('cf-test-result')).toContainText('Key dùng được');
+
+    // 3. Khi API trả 403 -> hiện cảnh báo sai/chưa duyệt
+    await ctx.app.evaluate(() => {
+      (globalThis as Record<string, unknown>).__cfMockStatus = 403;
+    });
+    await page.getByTestId('cf-test-btn').click();
+    await expect(page.getByTestId('cf-test-result')).toContainText('Key chưa được duyệt hoặc sai');
+
+    // 4. Lưu cài đặt -> input che thành '••••••••' và store.json KHÔNG chứa key dạng chữ thường
+    await page.getByRole('button', { name: 'Lưu cài đặt' }).click();
+    await expect(page.getByTestId('cf-key-input')).toHaveValue('••••••••');
+    const storeRaw = fs.readFileSync(path.join(ctx.dataDir, 'store.json'), 'utf8');
+    expect(storeRaw.includes('test-cf-secret-key-999')).toBe(false);
+    expect(storeRaw.includes('curseforge_api_key_enc')).toBe(true);
+
+    // 5. Xoá key -> input rỗng
+    // Bấm Huỷ -> key vẫn còn
+    await page.getByTestId('cf-delete-btn').click();
+    await expect(page.getByTestId('confirm-dialog')).toBeVisible();
+    await page.getByTestId('confirm-dialog-cancel').click();
+    await expect(page.getByTestId('cf-key-input')).toHaveValue('••••••••');
+    // Bấm Xoá -> input rỗng
+    await page.getByTestId('cf-delete-btn').click();
+    await page.getByTestId('confirm-dialog-ok').click();
+    await expect(page.getByTestId('cf-key-input')).toHaveValue('');
+  });
 });

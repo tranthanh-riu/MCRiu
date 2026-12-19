@@ -141,3 +141,9 @@ export function setSetting(key: string, value: string): void {
     store.settings[key] = value;
   });
 }
+
+export function deleteSetting(key: string): void {
+  updateStore((store) => {
+    delete store.settings[key];
+  });
+}

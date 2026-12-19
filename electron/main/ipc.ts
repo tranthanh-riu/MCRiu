@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import { getDataDir } from '../../backend/src/config.js';
 import { getSetting, setSetting } from '../../backend/src/db/store.js';
+import { getCurseforgeKey, hasCurseforgeKey, setCurseforgeKey } from '../../backend/src/db/secrets.js';
 import {
   deleteManagedJava,
   detectJavaInstallations,
@@ -243,8 +244,8 @@ export function registerIpcHandlers(getWindow: () => BrowserWindow | null): void
   });
 
   handle('system:settings:get', () => ({
-    curseforgeApiKey: getSetting('curseforge_api_key', '') ? '••••••••' : '',
-    hasCurseforgeKey: Boolean(getSetting('curseforge_api_key', '').trim()),
+    curseforgeApiKey: hasCurseforgeKey() ? '••••••••' : '',
+    hasCurseforgeKey: hasCurseforgeKey(),
     minimizeToTray: getSetting('minimize_to_tray', 'true') !== 'false',
     hardwareAcceleration: getSetting('hardware_acceleration', 'false') === 'true',
     dataDir: getDataDir(),
@@ -253,7 +254,7 @@ export function registerIpcHandlers(getWindow: () => BrowserWindow | null): void
   handle('system:settings:update', (body: unknown) => {
     const b = body as { curseforgeApiKey?: string; minimizeToTray?: boolean; hardwareAcceleration?: boolean };
     if (typeof b?.curseforgeApiKey === 'string' && b.curseforgeApiKey !== '••••••••') {
-      setSetting('curseforge_api_key', b.curseforgeApiKey.trim());
+      setCurseforgeKey(b.curseforgeApiKey);
     }
     if (typeof b?.minimizeToTray === 'boolean') {
       setSetting('minimize_to_tray', b.minimizeToTray ? 'true' : 'false');
@@ -262,10 +263,57 @@ export function registerIpcHandlers(getWindow: () => BrowserWindow | null): void
       setSetting('hardware_acceleration', b.hardwareAcceleration ? 'true' : 'false');
     }
     return {
-      hasCurseforgeKey: Boolean(getSetting('curseforge_api_key', '').trim()),
+      hasCurseforgeKey: hasCurseforgeKey(),
       minimizeToTray: getSetting('minimize_to_tray', 'true') !== 'false',
       hardwareAcceleration: getSetting('hardware_acceleration', 'false') === 'true',
     };
+  });
+
+  handle('system:curseforge:deleteKey', () => {
+    setCurseforgeKey('');
+    return { hasCurseforgeKey: false };
+  });
+
+  const CURSEFORGE_ALLOWED_LINKS: Record<string, string> = {
+    console: 'https://console.curseforge.com/',
+    docs: 'https://docs.curseforge.com/rest-api/',
+  };
+
+  handle('system:curseforge:openLink', async (target: unknown) => {
+    const key = String(target || '');
+    const url = CURSEFORGE_ALLOWED_LINKS[key];
+    if (!url) {
+      throw new Error('Liên kết không được phép mở.');
+    }
+    await shell.openExternal(url);
+    return { url };
+  });
+
+  handle('system:curseforge:testKey', async (candidate?: unknown) => {
+    const raw = typeof candidate === 'string' && candidate !== '••••••••' ? candidate.trim() : '';
+    const apiKey = raw || getCurseforgeKey();
+    if (!apiKey) {
+      return { status: 'empty' as const };
+    }
+    try {
+      const res = await fetch('https://api.curseforge.com/v1/games/432', {
+        method: 'GET',
+        headers: {
+          'x-api-key': apiKey,
+          Accept: 'application/json',
+        },
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (res.status === 200) {
+        return { status: 'ok' as const };
+      }
+      if (res.status === 401 || res.status === 403) {
+        return { status: 'invalid' as const, httpStatus: res.status };
+      }
+      return { status: 'network' as const, httpStatus: res.status };
+    } catch {
+      return { status: 'network' as const };
+    }
   });
 
   // ==================== JAVA ====================

@@ -1,8 +1,11 @@
 import { useEffect, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowDownToLine,
   CheckCircle2,
+  ExternalLink,
   FolderOpen,
+  KeyRound,
   Languages,
   LayoutList,
   Loader2,
@@ -11,9 +14,11 @@ import {
   RotateCw,
   Save,
   ShieldCheck,
+  Trash2,
 } from 'lucide-react';
 import { ipc, onUpdateState, type UpdateState } from '../api/client';
 import { LANGS, useI18n, useT } from '../i18n';
+import { useConfirm } from '../components/ConfirmDialog';
 
 interface ShortcutStatus {
   supported: boolean;
@@ -332,21 +337,31 @@ function ShortcutCard() {
 
 export function SettingsPage() {
   const { lang, setLang, t } = useI18n();
+  const confirm = useConfirm();
   const [minimizeToTray, setMinimizeToTray] = useState(true);
   const [hardwareAcceleration, setHardwareAcceleration] = useState(false);
   const [curseforgeApiKey, setCurseforgeApiKey] = useState('');
+  const [hasCurseforgeKey, setHasCurseforgeKey] = useState(false);
+  const [cfTesting, setCfTesting] = useState(false);
+  const [cfDeleting, setCfDeleting] = useState(false);
+  const [cfTestResult, setCfTestResult] = useState<'ok' | 'invalid' | 'network' | 'empty' | null>(null);
   const [dataDir, setDataDir] = useState('');
   const [savedMsg, setSavedMsg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    ipc<{ minimizeToTray: boolean; hardwareAcceleration?: boolean; curseforgeApiKey: string; dataDir: string }>(
-      'system:settings:get'
-    )
+    ipc<{
+      minimizeToTray: boolean;
+      hardwareAcceleration?: boolean;
+      curseforgeApiKey: string;
+      hasCurseforgeKey?: boolean;
+      dataDir: string;
+    }>('system:settings:get')
       .then((res) => {
         setMinimizeToTray(res.minimizeToTray);
         setHardwareAcceleration(Boolean(res.hardwareAcceleration));
         setCurseforgeApiKey(res.curseforgeApiKey || '');
+        setHasCurseforgeKey(Boolean(res.hasCurseforgeKey || res.curseforgeApiKey));
         setDataDir(res.dataDir || '');
       })
       .catch((err) => setError(err instanceof Error ? err.message : String(err)));
@@ -357,10 +372,58 @@ export function SettingsPage() {
     setSavedMsg(null);
     setError(null);
     try {
-      await ipc('system:settings:update', { minimizeToTray, hardwareAcceleration, curseforgeApiKey });
+      const res = await ipc<{ hasCurseforgeKey?: boolean }>('system:settings:update', {
+        minimizeToTray,
+        hardwareAcceleration,
+        curseforgeApiKey,
+      });
+      const hasKey = Boolean(res?.hasCurseforgeKey);
+      setHasCurseforgeKey(hasKey);
+      setCurseforgeApiKey(hasKey ? '••••••••' : '');
       setSavedMsg(t('settings.saved'));
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleTestCurseforgeKey = async () => {
+    setCfTesting(true);
+    setCfTestResult(null);
+    setError(null);
+    try {
+      const res = await ipc<{ status: 'ok' | 'invalid' | 'network' | 'empty' }>(
+        'system:curseforge:testKey',
+        curseforgeApiKey
+      );
+      setCfTestResult(res.status);
+    } catch {
+      setCfTestResult('network');
+    } finally {
+      setCfTesting(false);
+    }
+  };
+
+  const handleDeleteCurseforgeKey = async () => {
+    const ok = await confirm({
+      title: t('settings.cfDeleteConfirmTitle'),
+      message: t('settings.cfDeleteConfirmMsg'),
+      confirmText: t('settings.cfDelete'),
+      danger: true,
+    });
+    if (!ok) return;
+    setCfDeleting(true);
+    setSavedMsg(null);
+    setError(null);
+    setCfTestResult(null);
+    try {
+      await ipc('system:curseforge:deleteKey');
+      setCurseforgeApiKey('');
+      setHasCurseforgeKey(false);
+      setSavedMsg(t('settings.cfDeleted'));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setCfDeleting(false);
     }
   };
 
@@ -466,16 +529,92 @@ export function SettingsPage() {
           </div>
         </div>
 
-        <div>
-          <label className="mb-1.5 block text-sm font-medium text-slate-300">{t('settings.cfKey')}</label>
-          <input
-            type="password"
-            value={curseforgeApiKey}
-            onChange={(e) => setCurseforgeApiKey(e.target.value)}
-            placeholder={t('settings.cfKeyPlaceholder')}
-            className="w-full rounded-lg border border-white/[0.08] bg-slate-950 px-3.5 py-2 text-sm text-white outline-none focus:border-emerald-500"
-          />
-          <p className="mt-1 text-xs text-slate-500">{t('settings.cfKeyDesc')}</p>
+        <div className="space-y-2.5">
+          <label className="block text-sm font-medium text-slate-300">{t('settings.cfKey')}</label>
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              type="password"
+              data-testid="cf-key-input"
+              value={curseforgeApiKey}
+              onChange={(e) => {
+                setCurseforgeApiKey(e.target.value);
+                setCfTestResult(null);
+              }}
+              placeholder={t('settings.cfKeyPlaceholder')}
+              className="min-w-[220px] flex-1 rounded-xl border border-white/[0.08] bg-slate-950 px-3.5 py-2 text-sm text-white outline-none focus:border-emerald-500"
+            />
+            <button
+              type="button"
+              data-testid="cf-test-btn"
+              disabled={cfTesting || (!hasCurseforgeKey && !curseforgeApiKey.trim())}
+              onClick={handleTestCurseforgeKey}
+              className="inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-xl border border-white/[0.08] bg-white/[0.03] px-3.5 text-xs font-medium text-slate-200 hover:bg-white/[0.07] disabled:opacity-40"
+            >
+              {cfTesting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <KeyRound className="h-3.5 w-3.5" />}
+              {t('settings.cfTest')}
+            </button>
+            {(hasCurseforgeKey || curseforgeApiKey.trim().length > 0) && (
+              <button
+                type="button"
+                data-testid="cf-delete-btn"
+                disabled={cfDeleting}
+                onClick={handleDeleteCurseforgeKey}
+                className="inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-xl border border-rose-500/25 bg-rose-500/10 px-3 text-xs font-medium text-rose-300 hover:bg-rose-500/20 disabled:opacity-40"
+              >
+                {cfDeleting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Trash2 className="h-3.5 w-3.5" />}
+                {t('settings.cfDelete')}
+              </button>
+            )}
+          </div>
+
+          {cfTestResult && (
+            <div
+              data-testid="cf-test-result"
+              data-status={cfTestResult}
+              className={`flex items-center gap-2 rounded-xl border px-3 py-2 text-xs ${
+                cfTestResult === 'ok'
+                  ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
+                  : cfTestResult === 'invalid'
+                  ? 'border-rose-500/30 bg-rose-500/10 text-rose-300'
+                  : 'border-amber-500/30 bg-amber-500/10 text-amber-200'
+              }`}
+            >
+              {cfTestResult === 'ok' ? (
+                <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+              ) : (
+                <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+              )}
+              <span>
+                {cfTestResult === 'ok' && t('settings.cfTestOk')}
+                {cfTestResult === 'invalid' && t('settings.cfTestInvalid')}
+                {cfTestResult === 'network' && t('settings.cfTestNetwork')}
+                {cfTestResult === 'empty' && t('settings.cfTestEmpty')}
+              </span>
+            </div>
+          )}
+
+          <p className="text-xs text-slate-400">{t('settings.cfGuide')}</p>
+          <div className="flex flex-wrap items-center gap-3 text-xs">
+            <button
+              type="button"
+              data-testid="cf-link-console"
+              onClick={() => void ipc('system:curseforge:openLink', 'console')}
+              className="inline-flex items-center gap-1 text-emerald-400 hover:text-emerald-300 hover:underline whitespace-nowrap"
+            >
+              <ExternalLink className="h-3.5 w-3.5" />
+              {t('settings.cfLinkConsole')}
+            </button>
+            <button
+              type="button"
+              data-testid="cf-link-docs"
+              onClick={() => void ipc('system:curseforge:openLink', 'docs')}
+              className="inline-flex items-center gap-1 text-emerald-400 hover:text-emerald-300 hover:underline whitespace-nowrap"
+            >
+              <ExternalLink className="h-3.5 w-3.5" />
+              {t('settings.cfLinkDocs')}
+            </button>
+          </div>
+          <p className="text-xs text-slate-500">{t('settings.cfKeyDesc')}</p>
         </div>
 
         <button
