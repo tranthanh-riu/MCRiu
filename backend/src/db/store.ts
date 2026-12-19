@@ -5,6 +5,22 @@ import type { ServerType } from '../services/version-service.js';
 import type { RamMode } from '../services/jvm-flags.js';
 import type { RemoteServerConfig, ServerKind } from '../backends/types.js';
 
+export interface ServerAutomationConfig {
+  discordWebhookEnabled: boolean;
+  discordWebhookUrl: string;
+  autoStopWhenEmpty: boolean;
+  autoStopIdleMinutes: number;
+  autoStartOnAppLaunch: boolean;
+}
+
+export const DEFAULT_SERVER_AUTOMATION: ServerAutomationConfig = {
+  discordWebhookEnabled: false,
+  discordWebhookUrl: '',
+  autoStopWhenEmpty: false,
+  autoStopIdleMinutes: 15,
+  autoStartOnAppLaunch: false,
+};
+
 export interface StoredServer {
   id: string;
   name: string;
@@ -24,6 +40,7 @@ export interface StoredServer {
   eulaAccepted: boolean;
   rootDir?: string | null;
   importedNeedsBackupPrompt?: boolean;
+  automation?: ServerAutomationConfig;
   createdAt: string;
   updatedAt: string;
 }

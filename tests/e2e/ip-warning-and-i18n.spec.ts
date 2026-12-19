@@ -434,4 +434,202 @@ test.describe('A2 (IP Warning) & B6 (i18n VI/EN)', () => {
     const propsAfterReenable = fs.readFileSync(path.join(serverDir, 'server.properties'), 'utf8');
     expect(propsAfterReenable).toContain('online-mode=true');
   });
+
+  test('Vanilla -> Fabric & Chế độ hỗn hợp: nút hiển thị đúng loại server & khung xanh khi có plugin đăng nhập', async () => {
+    ctx = await launchMcPanel((dataDir) => {
+      seedLocalServer(dataDir, {
+        id: 'vanilla-hybrid-ui',
+        name: 'VanillaServer',
+        type: 'vanilla',
+        mcVersion: '1.21.4',
+        port: 25565,
+      });
+      const paperDir = seedLocalServer(dataDir, {
+        id: 'paper-protected-ui',
+        name: 'PaperProtected',
+        type: 'paper',
+        mcVersion: '1.21.4',
+        port: 25566,
+      });
+      fs.writeFileSync(path.join(paperDir, 'server.properties'), 'server-port=25566\nonline-mode=false\n', 'utf8');
+      fs.mkdirSync(path.join(paperDir, 'plugins'), { recursive: true });
+      fs.writeFileSync(path.join(paperDir, 'plugins', 'LibreLogin-0.25.0.jar'), 'FAKE_JAR', 'utf8');
+
+      seedLocalServer(dataDir, {
+        id: 'fabric-hybrid-ui',
+        name: 'FabricHybrid',
+        type: 'fabric',
+        mcVersion: '1.21.4',
+        port: 25567,
+      });
+    });
+
+    const { page } = ctx;
+
+    // 1. Server Vanilla hiện nút "Thêm hỗ trợ mod (Fabric)" và nút chế độ hỗn hợp -> bấm chế độ hỗn hợp sẽ giới thiệu sang Fabric
+    await page.locator('[data-testid="server-card"][data-server-id="vanilla-hybrid-ui"]').click();
+    await expect(page.getByTestId('convert-to-fabric-btn')).toBeVisible();
+    await expect(page.getByTestId('enable-hybrid-btn')).toBeVisible();
+    await page.getByTestId('enable-hybrid-btn').click();
+    await expect(page.getByTestId('vanilla-hybrid-modal')).toBeVisible();
+    await expect(page.getByTestId('vanilla-hybrid-convert-btn')).toBeVisible();
+    await page.getByRole('button', { name: 'Hủy' }).click();
+    await expect(page.getByTestId('vanilla-hybrid-modal')).toBeHidden();
+
+    // 2. Server Fabric hiện nút chế độ hỗn hợp (không hiện nút chuyển Fabric)
+    await page.getByRole('button', { name: 'Server', exact: true }).first().click();
+    await page.locator('[data-testid="server-card"][data-server-id="fabric-hybrid-ui"]').click();
+    await expect(page.getByTestId('enable-hybrid-btn')).toBeVisible();
+    await expect(page.getByTestId('convert-to-fabric-btn')).toHaveCount(0);
+
+    // 3. Server Paper có online-mode=false + LibreLogin.jar -> khung chuyển XANH (offline-mode-protected)
+    await page.getByRole('button', { name: 'Server', exact: true }).first().click();
+    await page.locator('[data-testid="server-card"][data-server-id="paper-protected-ui"]').click();
+    const protectedBanner = page.getByTestId('offline-mode-protected');
+    await expect(protectedBanner).toBeVisible();
+    await expect(protectedBanner).toContainText('LibreLogin');
+    await expect(page.getByTestId('offline-mode-warning')).toHaveCount(0);
+    await expect(page.getByTestId('disable-hybrid-btn')).toBeVisible();
+  });
+
+  test('Mời bạn bè, Tự chẩn đoán kết nối & khung Tự động hoá', async () => {
+    let serverDir = '';
+    ctx = await launchMcPanel((dataDir) => {
+      serverDir = seedLocalServer(dataDir, {
+        id: 'paper-invite-diag',
+        name: 'InviteDiagPaper',
+        type: 'paper',
+        mcVersion: '1.21.4',
+        port: 25565,
+      });
+      fs.writeFileSync(
+        path.join(serverDir, 'server.properties'),
+        'server-port=25565\nonline-mode=true\nwhite-list=true\n',
+        'utf8'
+      );
+      fs.writeFileSync(
+        path.join(serverDir, 'banned-players.json'),
+        JSON.stringify(
+          [
+            {
+              uuid: '33333333-3333-3333-3333-333333333333',
+              name: 'BannedBuddy',
+              created: '2026-12-19 10:00:00 +0700',
+              source: 'Server',
+              expires: 'forever',
+              reason: 'Test ban',
+            },
+          ],
+          null,
+          2
+        ),
+        'utf8'
+      );
+      fs.writeFileSync(path.join(serverDir, 'whitelist.json'), '[]', 'utf8');
+    });
+
+    const { page } = ctx;
+    // Mock clipboard trong renderer để kiểm tra nút Copy
+    await page.evaluate(() => {
+      (window as unknown as Record<string, unknown>).__copiedText = '';
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true,
+        value: {
+          writeText: async (text: string) => {
+            (window as unknown as Record<string, unknown>).__copiedText = text;
+          },
+        },
+      });
+    });
+
+    await page.locator('[data-testid="server-card"][data-server-id="paper-invite-diag"]').click();
+
+    // 1. Nút Mời bạn bè -> xem trước đúng, có nhắc server tắt, bấm Copy ghi clipboard
+    await page.getByTestId('invite-friends-btn').click();
+    await expect(page.getByTestId('invite-modal')).toBeVisible();
+    await expect(page.getByTestId('invite-stopped-note')).toBeVisible();
+    const preview = await page.getByTestId('invite-preview').textContent();
+    expect(preview).toContain('InviteDiagPaper');
+    expect(preview).toContain('1.21.4');
+    expect(preview).toContain('Cần acc Minecraft bản quyền.');
+    expect(preview).toContain('Báo chủ server tên Minecraft của bạn');
+
+    await page.getByTestId('invite-copy-btn').click();
+    await expect(page.getByTestId('invite-copied-msg')).toContainText('Đã copy, dán vào Zalo/Discord');
+    const copied = await page.evaluate(() => (window as unknown as Record<string, unknown>).__copiedText as string);
+    expect(copied).toContain('InviteDiagPaper');
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('invite-modal')).toBeHidden();
+
+    // 2. Tự chẩn đoán: server tắt -> báo ✗ có nút Bật; người bị ban -> nút Gỡ ban; acc crack + online-mode=true -> không tự đổi online-mode
+    await page.getByTestId('diagnose-join-btn').click();
+    await expect(page.getByTestId('diagnose-modal')).toBeVisible();
+    await expect(page.getByTestId('diag-item-server-running')).toHaveAttribute('data-status', 'error');
+    await expect(page.getByTestId('diag-fix-server-running')).toBeVisible();
+
+    await page.getByTestId('diagnose-player-input').fill('BannedBuddy');
+    await page.getByTestId('diagnose-acc-cracked').click();
+    await expect(page.getByTestId('diag-item-player-banned')).toHaveAttribute('data-status', 'error');
+    await expect(page.getByTestId('diag-item-cracked-online-mode')).toHaveAttribute('data-status', 'error');
+
+    // Xác nhận online-mode KHÔNG bị tự tắt
+    expect(fs.readFileSync(path.join(serverDir, 'server.properties'), 'utf8')).toContain('online-mode=true');
+
+    // Bấm nút Gỡ ban -> gỡ thật khỏi banned-players.json và chuyển sang ok
+    await page.getByTestId('diag-fix-player-banned').click();
+    await expect(page.getByTestId('diag-item-player-banned')).toHaveAttribute('data-status', 'ok');
+    expect(fs.readFileSync(path.join(serverDir, 'banned-players.json'), 'utf8')).not.toContain('BannedBuddy');
+
+    // Giả lập log có "You are not whitelisted" trong kết quả chẩn đoán -> hiện giải thích đúng
+    await ctx.app.evaluate(({ ipcMain }) => {
+      ipcMain.removeHandler('servers:diagnoseJoin');
+      ipcMain.handle('servers:diagnoseJoin', async () => ({
+        ok: true,
+        data: {
+          serverRunning: true,
+          problemCount: 1,
+          checks: [
+            {
+              id: 'log-NOT_WHITELISTED',
+              status: 'error',
+              titleKey: 'diag.logNotWhitelistedTitle',
+              detailKey: 'diag.logNotWhitelistedDesc',
+              params: { name: 'BannedBuddy', mc: '1.21.4' },
+              fixAction: 'whitelist-add',
+              fixTarget: 'BannedBuddy',
+            },
+          ],
+        },
+      }));
+    });
+    await page.getByTestId('diagnose-run-btn').click();
+    await expect(page.getByTestId('diag-item-log-NOT_WHITELISTED')).toContainText('You are not whitelisted');
+    await page.keyboard.press('Escape');
+
+    // 3. Khung Tự động hoá hiện ở tab Khởi chạy (settings) của server
+    await page.getByTestId('tab-settings').click();
+    await expect(page.getByTestId('automation-card')).toBeVisible();
+    await expect(page.getByTestId('automation-card')).toContainText('Báo về Discord');
+
+    // 4. Báo về Discord: mặc định tắt, chặn bật khi chưa có link / link sai, bật được với link đúng
+    await expect(page.getByTestId('discord-guide')).toContainText('Sao chép URL Webhook');
+    const toggle = page.getByTestId('discord-toggle');
+    await expect(toggle).toHaveAttribute('aria-checked', 'false');
+    await toggle.click();
+    await expect(page.getByTestId('discord-msg')).toContainText('Hãy dán link webhook trước');
+    await page.getByTestId('discord-url').fill('https://evil.example/api/webhooks/1/abc');
+    await toggle.click();
+    await expect(page.getByTestId('discord-msg')).toContainText('Link không đúng');
+    await expect(toggle).toHaveAttribute('aria-checked', 'false');
+    await page
+      .getByTestId('discord-url')
+      .fill('https://discord.com/api/webhooks/123456789012345678/abcDEF_ghi-JKL0123456789xyz');
+    await toggle.click();
+    await expect(page.getByTestId('discord-msg')).toContainText('Đã bật báo về Discord');
+    await expect(toggle).toHaveAttribute('aria-checked', 'true');
+    const saved = await page.evaluate((id) => window.mcApi.invoke('servers:automation:get', id), 'paper-invite-diag');
+    expect(saved).toMatchObject({ discordWebhookEnabled: true, autoStopWhenEmpty: false });
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-checked', 'false');
+  });
 });

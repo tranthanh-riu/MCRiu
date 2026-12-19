@@ -8,6 +8,8 @@ import {
   Cpu,
   HardDrive,
   Info,
+  Loader2,
+  Package,
   Play,
   RotateCw,
   Save,
@@ -15,6 +17,7 @@ import {
   ShieldAlert,
   ShieldCheck,
   Skull,
+  Sparkles,
   Square,
   Trash2,
   Users,
@@ -25,6 +28,7 @@ import { StatusBadge } from '../components/StatusBadge';
 import { ConsoleView } from '../components/ConsoleView';
 import { EulaModal } from '../components/EulaModal';
 import { JoinInfoCard } from '../components/JoinInfoCard';
+import { AutomationCard } from '../components/AutomationCard';
 import { PlayersManager } from '../components/PlayersManager';
 import { PropertiesEditor } from '../components/PropertiesEditor';
 import { useConfirm } from '../components/ConfirmDialog';
@@ -77,6 +81,21 @@ export function ServerDetailPage({ serverId, onBack, onDeleted, onOpenJavaManage
   const [offlineActionMsg, setOfflineActionMsg] = useState<string | null>(null);
   const [offlineBusy, setOfflineBusy] = useState(false);
   const [addonsInitialSearch, setAddonsInitialSearch] = useState<string>('');
+  const [authProtection, setAuthProtection] = useState<{
+    protected: boolean;
+    pluginName: string | null;
+    fileNames: string[];
+  }>({ protected: false, pluginName: null, fileNames: [] });
+  // Chế độ hỗn hợp đang bật: Paper/Purpur dùng LibreLogin + online-mode=false;
+  // Fabric dùng EasyAuth và GIỮ online-mode=true.
+  const hybridActive =
+    authProtection.protected &&
+    (server?.type === 'fabric' ? authProtection.pluginName === 'EasyAuth' : onlineMode === false);
+  const [convertingFabric, setConvertingFabric] = useState(false);
+  const [fabricSuccess, setFabricSuccess] = useState(false);
+  const [hybridBusy, setHybridBusy] = useState(false);
+  const [showVanillaHybridModal, setShowVanillaHybridModal] = useState(false);
+  const [showDisableHybridModal, setShowDisableHybridModal] = useState(false);
   const [showEula, setShowEula] = useState(false);
   const [showBackupPrompt, setShowBackupPrompt] = useState(false);
   const [showDeleteModal, setShowDeleteModal] = useState(false);
@@ -147,7 +166,18 @@ export function ServerDetailPage({ serverId, onBack, onDeleted, onOpenJavaManage
     ipc<{ enabled?: boolean }>('playit:status', serverId)
       .then((st) => setPlayitEnabled(Boolean(st?.enabled)))
       .catch(() => setPlayitEnabled(false));
+    ipc<{ protected: boolean; pluginName: string | null; fileNames: string[] }>('servers:authProtection', serverId)
+      .then((res) => setAuthProtection(res))
+      .catch(() => setAuthProtection({ protected: false, pluginName: null, fileNames: [] }));
   }, [serverId]);
+
+  // Cập nhật trạng thái plugin đăng nhập khi người dùng vừa thao tác ở tab Plugin/Mod
+  useEffect(() => {
+    if (activeTab === 'addons') return;
+    ipc<{ protected: boolean; pluginName: string | null; fileNames: string[] }>('servers:authProtection', serverId)
+      .then((res) => setAuthProtection(res))
+      .catch(() => {});
+  }, [activeTab, serverId]);
 
   useEffect(() => {
     return onServerEvent(({ serverId: evServerId, event }) => {
@@ -264,6 +294,114 @@ export function ServerDetailPage({ serverId, onBack, onDeleted, onOpenJavaManage
       await ipc('properties:save', serverId, nextProps);
       setOnlineMode(true);
       setOfflineActionMsg(t('server.offlineReenabledMsg'));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setOfflineBusy(false);
+    }
+  };
+
+  const handleConvertToFabric = async () => {
+    if (!server) return;
+    const ok = await confirm({
+      title: t('server.fabricConfirmTitle'),
+      message: t('server.fabricConfirmBody'),
+      danger: false,
+    });
+    if (!ok) return;
+
+    if (status === 'running' || status === 'starting' || status === 'stopping') {
+      const stopNow = await confirm({
+        title: t('server.fabricConfirmTitle'),
+        message: t('server.fabricRunningWarn'),
+        danger: false,
+      });
+      if (!stopNow) return;
+      setConvertingFabric(true);
+      setError(null);
+      try {
+        await ipc('servers:stop', serverId);
+        // Chờ server dừng tối đa 25s
+        for (let i = 0; i < 50; i++) {
+          await new Promise((r) => setTimeout(r, 500));
+          const latest = await ipc<{ server: ServerSummary }>('servers:get', serverId);
+          if (latest.server.status === 'stopped' || latest.server.status === 'crashed' || latest.server.status === 'error') {
+            break;
+          }
+        }
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err));
+        setConvertingFabric(false);
+        return;
+      }
+    }
+
+    setConvertingFabric(true);
+    setError(null);
+    setFabricSuccess(false);
+    try {
+      const res = await ipc<{ server: ServerSummary }>('servers:convertToFabric', serverId);
+      setServer(res.server);
+      setFabricSuccess(true);
+      setShowVanillaHybridModal(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setConvertingFabric(false);
+    }
+  };
+
+  const handleEnableHybridMode = async () => {
+    if (!server) return;
+    if (server.type === 'vanilla') {
+      setShowVanillaHybridModal(true);
+      return;
+    }
+    if (server.type === 'forge' || server.type === 'neoforge') {
+      setError(t('server.hybridForgeUnsupported'));
+      return;
+    }
+    const ok = await confirm({
+      title: t('server.hybridConfirmTitle'),
+      message: t('server.hybridConfirmBody'),
+      danger: false,
+    });
+    if (!ok) return;
+
+    setHybridBusy(true);
+    setError(null);
+    setOfflineActionMsg(null);
+    try {
+      const res = await ipc<{ server: ServerSummary; authPluginName: string }>('servers:hybrid:enable', serverId);
+      setServer(res.server);
+      setOnlineMode(false);
+      const auth = await ipc<{ protected: boolean; pluginName: string | null; fileNames: string[] }>(
+        'servers:authProtection',
+        serverId
+      );
+      setAuthProtection(auth);
+      setOfflineActionMsg(t('server.hybridDone', { name: res.authPluginName }));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setHybridBusy(false);
+    }
+  };
+
+  const handleDisableHybridMode = async (removeAuthPlugins: boolean) => {
+    setShowDisableHybridModal(false);
+    setOfflineBusy(true);
+    setError(null);
+    setOfflineActionMsg(null);
+    try {
+      await ipc('servers:hybrid:disable', serverId, removeAuthPlugins);
+      setOnlineMode(true);
+      const auth = await ipc<{ protected: boolean; pluginName: string | null; fileNames: string[] }>(
+        'servers:authProtection',
+        serverId
+      );
+      setAuthProtection(auth);
+      setOfflineActionMsg(t('server.hybridDisabledMsg'));
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -537,7 +675,64 @@ export function ServerDetailPage({ serverId, onBack, onDeleted, onOpenJavaManage
         </div>
       )}
 
-      {onlineMode === false && (
+      {fabricSuccess && (
+        <div
+          data-testid="fabric-upgrade-success"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-xs text-emerald-200"
+        >
+          <div className="flex items-center gap-2">
+            <Package className="h-4 w-4 shrink-0 text-emerald-400" />
+            <span>{t('server.fabricDone')}</span>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setFabricSuccess(false);
+                setActiveTab('addons');
+              }}
+              className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-xl bg-emerald-500 px-3 text-xs font-semibold text-emerald-950 hover:bg-emerald-400"
+            >
+              {t('server.fabricOpenMods')}
+            </button>
+            <button
+              type="button"
+              onClick={() => setFabricSuccess(false)}
+              className="text-emerald-300/80 hover:text-emerald-200"
+            >
+              {t('common.close')}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {hybridActive && (
+        <div
+          data-testid="offline-mode-protected"
+          className="rounded-2xl border border-emerald-500/35 bg-emerald-500/10 px-4 py-3 text-xs text-emerald-200"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="space-y-1">
+              <div className="flex items-center gap-2 font-semibold text-emerald-300">
+                <ShieldCheck className="h-4 w-4 shrink-0 text-emerald-400" />
+                <span>{t('server.offlineProtected', { name: authProtection.pluginName || 'Login' })}</span>
+              </div>
+              <p className="pl-6 leading-relaxed text-emerald-200/85">{t('server.offlineProtectedDesc')}</p>
+            </div>
+            <button
+              type="button"
+              data-testid="disable-hybrid-btn"
+              disabled={offlineBusy}
+              onClick={() => setShowDisableHybridModal(true)}
+              className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-white/[0.12] bg-white/[0.05] px-3 text-xs font-medium text-white hover:bg-white/[0.1] disabled:opacity-50"
+            >
+              {t('server.hybridDisableBtn')}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {onlineMode === false && !hybridActive && (
         <div
           data-testid="offline-mode-warning"
           data-playit={playitEnabled ? 'true' : 'false'}
@@ -553,7 +748,7 @@ export function ServerDetailPage({ serverId, onBack, onDeleted, onOpenJavaManage
               <span>{t('server.offlineWarnTitle')}</span>
               {playitEnabled && (
                 <span className="rounded-md bg-rose-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-rose-200 ring-1 ring-rose-500/40">
-                  {t('server.offlineWarnPlayit')}
+                  {t('server.offlineWarnPlayitBadge')}
                 </span>
               )}
             </div>
@@ -592,6 +787,18 @@ export function ServerDetailPage({ serverId, onBack, onDeleted, onOpenJavaManage
                   <ShieldCheck className="h-3.5 w-3.5" />
                   {t('server.offlineReenable')}
                 </button>
+                {!isRemote && (server.type === 'paper' || server.type === 'purpur' || server.type === 'fabric' || server.type === 'vanilla') && (
+                  <button
+                    type="button"
+                    data-testid="offline-enable-hybrid-btn"
+                    disabled={hybridBusy}
+                    onClick={handleEnableHybridMode}
+                    className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-xl border border-emerald-500/35 bg-emerald-500/15 px-3 text-xs font-semibold text-emerald-200 hover:bg-emerald-500/25 disabled:opacity-50"
+                  >
+                    {hybridBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Users className="h-3.5 w-3.5" />}
+                    {t('server.hybridEnableShort')}
+                  </button>
+                )}
                 {(server.type === 'paper' || server.type === 'purpur') && (
                   <button
                     type="button"
@@ -659,7 +866,68 @@ export function ServerDetailPage({ serverId, onBack, onDeleted, onOpenJavaManage
       </div>
 
       {!isRemote && (
-        <JoinInfoCard port={server.port} serverId={server.id} onPlayitEnabledChange={setPlayitEnabled} />
+        <JoinInfoCard
+          port={server.port}
+          serverId={server.id}
+          onPlayitEnabledChange={setPlayitEnabled}
+          onStartServer={() => runAction('start')}
+          onOpenHybrid={handleEnableHybridMode}
+          onOpenProperties={() => setActiveTab('properties')}
+        />
+      )}
+
+      {/* Nâng cấp Vanilla -> Fabric & Chế độ hỗn hợp (chỉ server trên máy) */}
+      {!isRemote &&
+        (server.type === 'vanilla' ||
+          ((server.type === 'paper' || server.type === 'purpur' || server.type === 'fabric') &&
+            !(hybridActive))) && (
+        <div className="surface flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+          {server.type === 'vanilla' ? (
+            <div className="flex flex-1 flex-wrap items-center justify-between gap-3">
+              <div className="min-w-0">
+                <div className="text-xs font-semibold text-white">{t('server.fabricUpgradeBtn')}</div>
+                <p className="mt-0.5 text-[11px] text-slate-400">{t('server.fabricUpgradeDesc')}</p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  data-testid="convert-to-fabric-btn"
+                  disabled={convertingFabric}
+                  onClick={handleConvertToFabric}
+                  className="inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-xl bg-emerald-500 px-3.5 text-xs font-semibold text-emerald-950 hover:bg-emerald-400 disabled:opacity-50"
+                >
+                  {convertingFabric ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Package className="h-3.5 w-3.5" />}
+                  {t('server.fabricUpgradeBtn')}
+                </button>
+                <button
+                  type="button"
+                  data-testid="enable-hybrid-btn"
+                  onClick={handleEnableHybridMode}
+                  className="inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-xl border border-white/[0.08] bg-white/[0.03] px-3.5 text-xs font-medium text-slate-200 hover:bg-white/[0.07]"
+                >
+                  <Users className="h-3.5 w-3.5" />
+                  {t('server.hybridBtn')}
+                </button>
+              </div>
+            </div>
+          ) : (
+            !(hybridActive) && (
+              <div className="flex flex-1 flex-wrap items-center justify-between gap-3">
+                <div className="text-xs text-slate-300">{t('server.offlineProtectedDesc')}</div>
+                <button
+                  type="button"
+                  data-testid="enable-hybrid-btn"
+                  disabled={hybridBusy}
+                  onClick={handleEnableHybridMode}
+                  className="inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-xl border border-white/[0.08] bg-white/[0.03] px-3.5 text-xs font-semibold text-slate-200 hover:bg-white/[0.07] disabled:opacity-50"
+                >
+                  {hybridBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Users className="h-3.5 w-3.5" />}
+                  {t('server.hybridBtn')}
+                </button>
+              </div>
+            )
+          )}
+        </div>
       )}
 
       {/* Tabs */}
@@ -727,6 +995,7 @@ export function ServerDetailPage({ serverId, onBack, onDeleted, onOpenJavaManage
           <FileManager server={server} />
         </Suspense>
       ) : (
+        <div className="space-y-5">
         <form onSubmit={handleSaveSettings} className="space-y-5 rounded-2xl border border-slate-800 bg-slate-900/60 p-6">
           {saveMessage && (
             <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-sm text-emerald-300">
@@ -874,6 +1143,91 @@ export function ServerDetailPage({ serverId, onBack, onDeleted, onOpenJavaManage
             </button>
           </div>
         </form>
+
+        <AutomationCard serverId={server.id} />
+        </div>
+      )}
+
+      {showVanillaHybridModal && (
+        <div
+          data-testid="vanilla-hybrid-modal"
+          className="fixed inset-0 z-[100] flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+          onClick={() => setShowVanillaHybridModal(false)}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl border border-white/[0.08] bg-slate-900 p-6 shadow-2xl animate-fade-in"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3 className="border-b border-white/[0.06] pb-3 text-base font-semibold text-white">
+              {t('server.hybridVanillaTitle')}
+            </h3>
+            <p className="mt-3 text-sm leading-relaxed text-slate-300">{t('server.hybridVanillaBody')}</p>
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setShowVanillaHybridModal(false)}
+                className="h-9 whitespace-nowrap rounded-xl border border-white/[0.08] bg-white/[0.03] px-4 text-xs font-medium text-slate-200 hover:bg-white/[0.07]"
+              >
+                {t('common.cancel')}
+              </button>
+              <button
+                type="button"
+                data-testid="vanilla-hybrid-convert-btn"
+                disabled={convertingFabric}
+                onClick={() => void handleConvertToFabric()}
+                className="inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-xl bg-emerald-500 px-4 text-xs font-semibold text-emerald-950 hover:bg-emerald-400 disabled:opacity-50"
+              >
+                {convertingFabric ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Package className="h-3.5 w-3.5" />}
+                {t('server.fabricUpgradeBtn')}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showDisableHybridModal && (
+        <div
+          data-testid="disable-hybrid-modal"
+          className="fixed inset-0 z-[100] flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+          onClick={() => setShowDisableHybridModal(false)}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl border border-white/[0.08] bg-slate-900 p-6 shadow-2xl animate-fade-in"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3 className="border-b border-white/[0.06] pb-3 text-base font-semibold text-white">
+              {t('server.hybridDisableConfirmTitle')}
+            </h3>
+            <p className="mt-3 text-sm leading-relaxed text-slate-300">
+              {t('server.hybridDisableConfirmBody', { name: authProtection.pluginName || 'Login' })}
+            </p>
+            <div className="mt-5 flex flex-wrap justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setShowDisableHybridModal(false)}
+                className="h-9 whitespace-nowrap rounded-xl border border-white/[0.08] bg-white/[0.03] px-3.5 text-xs font-medium text-slate-200 hover:bg-white/[0.07]"
+              >
+                {t('common.cancel')}
+              </button>
+              <button
+                type="button"
+                data-testid="disable-hybrid-keep-btn"
+                onClick={() => void handleDisableHybridMode(false)}
+                className="h-9 whitespace-nowrap rounded-xl bg-emerald-500 px-3.5 text-xs font-semibold text-emerald-950 hover:bg-emerald-400"
+              >
+                {t('server.hybridDisableKeepPlugin')}
+              </button>
+              <button
+                type="button"
+                data-testid="disable-hybrid-remove-btn"
+                onClick={() => void handleDisableHybridMode(true)}
+                className="h-9 whitespace-nowrap rounded-xl border border-rose-500/25 bg-rose-500/10 px-3.5 text-xs font-semibold text-rose-300 hover:bg-rose-500/20"
+              >
+                {t('server.hybridDisableRemovePlugin')}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {showEula && (

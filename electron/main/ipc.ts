@@ -32,8 +32,16 @@ import {
   updateServerSettings,
   type CreateServerInput,
 } from '../../backend/src/services/server-manager.js';
+import { getAutomation, saveAutomation, sendDiscordTest } from '../../backend/src/services/discord-notifier.js';
 import { countServerMods, getRamRecommendation } from '../../backend/src/services/jvm-flags.js';
 import { getLocalAddresses, getPublicIp } from '../../backend/src/services/network-info.js';
+import {
+  convertVanillaToFabric,
+  detectAuthProtection,
+  disableHybridMode,
+  enableHybridMode,
+} from '../../backend/src/services/hybrid-upgrade-service.js';
+import { diagnoseJoinIssues, getInviteInfo } from '../../backend/src/services/join-diagnostics.js';
 import {
   cancelLink as playitCancelLink,
   getStatus as playitGetStatus,
@@ -386,6 +394,31 @@ export function registerIpcHandlers(getWindow: () => BrowserWindow | null): void
     markBackupPromptDone(String(id));
     return { ok: true };
   });
+
+  handle('servers:convertToFabric', (id: unknown) => convertVanillaToFabric(String(id)));
+  handle('servers:authProtection', (id: unknown) => detectAuthProtection(String(id)));
+  handle('servers:hybrid:enable', (id: unknown) => enableHybridMode(String(id)));
+  handle('servers:hybrid:disable', (id: unknown, removeAuthPlugins?: unknown) =>
+    disableHybridMode(String(id), removeAuthPlugins === true)
+  );
+  handle('servers:automation:get', (id: unknown) => getAutomation(String(id)));
+  handle('servers:automation:save', (id: unknown, body: unknown) =>
+    saveAutomation(String(id), (body || {}) as Parameters<typeof saveAutomation>[1])
+  );
+  handle('servers:automation:openDiscordHelp', async () => {
+    await shell.openExternal('https://support.discord.com/hc/en-us/articles/228383668-Intro-to-Webhooks');
+    return { ok: true };
+  });
+  handle('servers:automation:testDiscord', (id: unknown, url?: unknown) =>
+    sendDiscordTest(String(id), typeof url === 'string' ? url : undefined)
+  );
+  handle('servers:inviteInfo', (id: unknown) => getInviteInfo(String(id)));
+  handle('servers:diagnoseJoin', (id: unknown, opts?: unknown) =>
+    diagnoseJoinIssues(
+      String(id),
+      (opts || {}) as { playerName?: string; accountType?: 'premium' | 'cracked' | 'unknown' }
+    )
+  );
   handle('servers:eula', (id: unknown) => ({ server: acceptEula(String(id)) }));
   handle('servers:start', async (id: unknown) => ({ server: await startServer(String(id)) }));
   handle('servers:stop', async (id: unknown) => ({ server: await stopServer(String(id)) }));

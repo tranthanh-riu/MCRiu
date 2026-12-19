@@ -28,6 +28,9 @@
     "backend/src/services/player-service.ts",
     "backend/src/services/file-service.ts",
     "backend/src/services/import-service.ts",
+    "backend/src/services/hybrid-upgrade-service.ts",
+    "backend/src/services/join-diagnostics.ts",
+    "backend/src/services/upgrade-cleanup.ts",
     "backend/src/utils/**/*"
   ]
 }

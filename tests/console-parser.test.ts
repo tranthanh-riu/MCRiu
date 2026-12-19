@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { parseConsoleLine, stripAnsi } from '../backend/src/services/console-parser.js';
+import { parseConsoleLine, parseJoinIssueFromLine, stripAnsi } from '../backend/src/services/console-parser.js';
 import { setDataDir } from '../backend/src/config.js';
 import { updateStore } from '../backend/src/db/store.js';
 import { formatRestartDivider, getServer, startServer } from '../backend/src/services/server-manager.js';
@@ -213,20 +213,28 @@ test('startServer integration: rejects with clear Vietnamese error when port is 
   }
 });
 
-test('stripAnsi: removes standard ANSI sequences and orphaned SGR codes without ESC', () => {
+test('stripAnsi: removes standard ANSI sequences and orphaned SGR codes only when reset code present', () => {
   // 256-color + reset with ESC
   assert.equal(
     stripAnsi('[11:40:01 INFO]: \x1b[38;5;11m__1____ joined the game\x1b[0m'),
     '[11:40:01 INFO]: __1____ joined the game'
   );
-  // Bold red with ESC
+  // Bold red with ESC (even without reset)
+  assert.equal(stripAnsi('\x1b[1;31mERROR: something failed'), 'ERROR: something failed');
   assert.equal(stripAnsi('\x1b[1;31mERROR: something failed\x1b[0m'), 'ERROR: something failed');
-  // Lost ESC character (only [38;5;11m and [0m remain)
+  // Lost ESC character WITH [0m or [m reset marker -> stripped
   assert.equal(
     stripAnsi('[11:40:01 INFO]: [38;5;11m__1____ joined the game[0m'),
     '[11:40:01 INFO]: __1____ joined the game'
   );
-  assert.equal(stripAnsi('[1;31mFatal[0m'), 'Fatal');
+  assert.equal(stripAnsi('[1;31mFatal[m'), 'Fatal');
+  // Normal chat WITHOUT [0m/[m reset marker -> MUST be preserved!
+  assert.equal(stripAnsi('[11:40:01 INFO]: <Steve> hẹn [5m] nhé'), '[11:40:01 INFO]: <Steve> hẹn [5m] nhé');
+  assert.equal(
+    stripAnsi('[12:35:00] [Server thread/INFO] [minecraft/PlayerList]: Alex left the game[0m'),
+    '[12:35:00] [Server thread/INFO] [minecraft/PlayerList]: Alex left the game'
+  );
+  assert.equal(stripAnsi('[11:40:01 INFO]: <Alex> [30m nữa] mình vào'), '[11:40:01 INFO]: <Alex> [30m nữa] mình vào');
   // Normal Minecraft brackets are preserved untouched
   assert.equal(stripAnsi('[11:40:01 INFO]: [Server] Hello [world] [0]'), '[11:40:01 INFO]: [Server] Hello [world] [0]');
 
@@ -239,6 +247,35 @@ test('stripAnsi: removes standard ANSI sequences and orphaned SGR codes without 
     parseConsoleLine('[11:40:01 INFO]: \x1b[38;5;11m__1____ joined the game\x1b[0m', { port: 25565 }).playerJoined,
     '__1____'
   );
+});
+
+test('parseJoinIssueFromLine: detects all 6 common player join failure patterns', () => {
+  const wl = parseJoinIssueFromLine('[12:00:00 INFO]: Disconnecting Steve (/1.2.3.4:5555): You are not whitelisted on this server!');
+  assert.equal(wl?.code, 'NOT_WHITELISTED');
+  assert.equal(wl?.playerName, 'Steve');
+
+  const ban = parseJoinIssueFromLine('[12:00:01 INFO]: Disconnecting GriefGuy (/1.2.3.4:5555): You are banned from this server.');
+  assert.equal(ban?.code, 'BANNED');
+  assert.equal(ban?.playerName, 'GriefGuy');
+
+  const verify = parseJoinIssueFromLine('[12:00:02 INFO]: Disconnecting CrackedJoe (/1.2.3.4:5555): Failed to verify username!');
+  assert.equal(verify?.code, 'FAILED_VERIFY_USERNAME');
+  assert.equal(verify?.playerName, 'CrackedJoe');
+
+  const outdatedClient = parseJoinIssueFromLine("[12:00:03 INFO]: Disconnecting OldPlayer (/1.2.3.4:5555): Outdated client! Please use 1.21.4");
+  assert.equal(outdatedClient?.code, 'OUTDATED_VERSION');
+
+  const outdatedServer = parseJoinIssueFromLine("[12:00:04 INFO]: Disconnecting NewPlayer (/1.2.3.4:5555): Outdated server! I'm still on 1.21.4");
+  assert.equal(outdatedServer?.code, 'OUTDATED_VERSION');
+
+  const timeout = parseJoinIssueFromLine('[12:00:05 INFO]: LaggyFriend lost connection: Timed out');
+  assert.equal(timeout?.code, 'TIMED_OUT');
+  assert.equal(timeout?.playerName, 'LaggyFriend');
+
+  const refused = parseJoinIssueFromLine('[12:00:06 WARN]: Connection refused: getsockopt');
+  assert.equal(refused?.code, 'CONNECTION_REFUSED');
+
+  assert.equal(parseJoinIssueFromLine('[12:00:07 INFO]: Steve joined the game'), null);
 });
 
 test('parseConsoleLine: detects Paper outdated release notice', () => {

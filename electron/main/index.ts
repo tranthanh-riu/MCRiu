@@ -18,6 +18,7 @@ import {
 import { initAllBackupSchedules } from '../../backend/src/services/backup-service.js';
 import { initPlayit, setPlayitBinaryPath, shutdownPlayit } from '../../backend/src/services/playit-service.js';
 import { registerIpcHandlers } from './ipc.js';
+import { initDiscordNotifier } from '../../backend/src/services/discord-notifier.js';
 
 let mainWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
@@ -53,7 +54,11 @@ if (!gotLock) {
 setDataDir(resolvedDataDir);
 if (getSetting('hardware_acceleration', 'false') !== 'true') {
   app.disableHardwareAcceleration();
+  // Không cần SwiftShader (WebGL phần mềm) — app không dùng WebGL; bớt ~20 MB ở tiến trình GPU.
+  app.commandLine.appendSwitch('disable-software-rasterizer');
 }
+// Chạy dịch vụ mạng của Chromium ngay trong tiến trình chính thay vì tách riêng: bớt 1 tiến trình (~50 MB).
+app.commandLine.appendSwitch('enable-features', 'NetworkServiceInProcess2');
 
 function openOrFocusMainWindow(): void {
   if (!mainWindow || mainWindow.isDestroyed()) {
@@ -513,6 +518,7 @@ app.whenReady().then(() => {
     console.warn('[upgrade-cleanup] Lỗi ngoài dự kiến:', err instanceof Error ? err.message : String(err));
   });
   initAllBackupSchedules();
+  initDiscordNotifier();
   setPlayitBinaryPath(findPlayitBinary());
   initPlayit();
 

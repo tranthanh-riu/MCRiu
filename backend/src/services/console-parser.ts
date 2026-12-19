@@ -36,11 +36,69 @@ export interface ConsoleParserContext {
   capturingModIssue?: boolean;
 }
 
-// Khớp chuỗi thoát ANSI chuẩn (CSI/OSC) và cả mã màu SGR bị mất ký tự ESC (ví dụ [38;5;11m, [0m, [1;31m)
-const ANSI_RE = /(?:\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-Z\\-_]|\[\d{1,3}(?:;\d{1,3})*m)/g;
+// 1. Chuỗi thoát ANSI có ký tự ESC thật (CSI, OSC, 2-byte ESC) — luôn xoá
+const ANSI_ESC_RE = /(?:\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-Z\\-_])/g;
+// 2. Mã màu SGR bị mất ký tự ESC (vd: [38;5;11m, [0m) — CHỈ xoá khi dòng có mã reset [0m hoặc [m
+// "[m" trần chỉ tính là mã reset khi đứng cuối dòng, trước khoảng trắng hoặc trước mã khác,
+// để không bắt nhầm chữ như "[minecraft/PlayerList]" trong log Forge.
+const ORPHAN_SGR_RESET_RE = /\[0m(?!\])|\[m(?=$|\s|\[)/;
+const ORPHAN_SGR_RE = /\[\d{1,3}(?:;\d{1,3})*m(?!\])|\[m(?=$|\s|\[)/g;
 
 export function stripAnsi(text: string): string {
-  return text.replace(ANSI_RE, '');
+  let out = text.replace(ANSI_ESC_RE, '');
+  if (ORPHAN_SGR_RESET_RE.test(out)) {
+    out = out.replace(ORPHAN_SGR_RE, '');
+  }
+  return out;
+}
+
+export type JoinLogIssueCode =
+  | 'NOT_WHITELISTED'
+  | 'BANNED'
+  | 'FAILED_VERIFY_USERNAME'
+  | 'OUTDATED_VERSION'
+  | 'TIMED_OUT'
+  | 'CONNECTION_REFUSED';
+
+export interface ParsedJoinLogIssue {
+  code: JoinLogIssueCode;
+  playerName?: string;
+  rawLine: string;
+}
+
+/**
+ * Phân tích 1 dòng log console để phát hiện lý do người chơi không vào được server.
+ */
+export function parseJoinIssueFromLine(rawLine: string): ParsedJoinLogIssue | null {
+  const clean = stripAnsi(rawLine).trim();
+  if (!clean) return null;
+
+  // Trích tên người chơi nếu có trong dòng log (Disconnecting Name, com.mojang.authlib.GameProfile{...,name=Name}, hoặc "Name lost connection")
+  const nameMatch =
+    clean.match(/Disconnecting\s+([.*]?[A-Za-z0-9_]{2,16})\b/i) ||
+    clean.match(/name=([.*]?[A-Za-z0-9_]{2,16})[,}\s]/i) ||
+    clean.match(/:\s+([.*]?[A-Za-z0-9_]{2,16})\s+lost connection:/i);
+  const playerName = nameMatch?.[1];
+
+  if (/You are not white-?listed/i.test(clean)) {
+    return { code: 'NOT_WHITELISTED', playerName, rawLine: clean };
+  }
+  if (/You are banned|Banned by an operator/i.test(clean)) {
+    return { code: 'BANNED', playerName, rawLine: clean };
+  }
+  if (/Failed to verify username/i.test(clean)) {
+    return { code: 'FAILED_VERIFY_USERNAME', playerName, rawLine: clean };
+  }
+  if (/Outdated client|Outdated server/i.test(clean)) {
+    return { code: 'OUTDATED_VERSION', playerName, rawLine: clean };
+  }
+  if (/lost connection:\s*Timed out/i.test(clean)) {
+    return { code: 'TIMED_OUT', playerName, rawLine: clean };
+  }
+  if (/Connection refused/i.test(clean)) {
+    return { code: 'CONNECTION_REFUSED', playerName, rawLine: clean };
+  }
+  return null;
 }
 
 const PAPER_OUTDATED_RE = /(\d+)\s+(?:release|version|build)s?(?:\(s\))?\s+behind(?:\s+the\s+latest\s+stable\s+release)?/i;

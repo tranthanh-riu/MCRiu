@@ -7,16 +7,19 @@ import {
   Eye,
   EyeOff,
   Globe,
+  HelpCircle,
   Home,
   Loader2,
   Monitor,
   Network,
+  Share2,
   ShieldAlert,
   Zap,
 } from 'lucide-react';
 import { ipc } from '../api/client';
 import { useI18n, useT } from '../i18n';
 import { useConfirm } from './ConfirmDialog';
+import { DiagnoseJoinModal, InviteModal } from './JoinToolsModals';
 
 type AddressKind = 'lan' | 'radmin' | 'hamachi' | 'zerotier' | 'tailscale';
 interface LocalAddress {
@@ -289,10 +292,16 @@ export function JoinInfoCard({
   port,
   serverId,
   onPlayitEnabledChange,
+  onStartServer,
+  onOpenHybrid,
+  onOpenProperties,
 }: {
   port: number;
   serverId: string;
   onPlayitEnabledChange?: (enabled: boolean) => void;
+  onStartServer?: () => Promise<void> | void;
+  onOpenHybrid?: () => void;
+  onOpenProperties?: () => void;
 }) {
   const { t, tr } = useI18n();
   const [addresses, setAddresses] = useState<LocalAddress[] | null>(null);
@@ -304,6 +313,8 @@ export function JoinInfoCard({
   const [revealPublic, setRevealPublic] = useState(false);
   const [playitEnabled, setPlayitEnabled] = useState(false);
   const [playitFlash, setPlayitFlash] = useState(false);
+  const [showInvite, setShowInvite] = useState(false);
+  const [showDiagnose, setShowDiagnose] = useState(false);
   const playitRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -339,11 +350,33 @@ export function JoinInfoCard({
 
   return (
     <div className="surface p-5" data-testid="join-info-card">
-      <div className="mb-3">
-        <h2 className="text-sm font-semibold text-white">{t('join.title')}</h2>
-        <p className="mt-0.5 text-xs text-slate-400">
-          {tr('join.intro', { path: <span className="text-slate-200">Multiplayer → Add Server</span> })}
-        </p>
+      <div className="mb-3 flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h2 className="text-sm font-semibold text-white">{t('join.title')}</h2>
+          <p className="mt-0.5 text-xs text-slate-400">
+            {tr('join.intro', { path: <span className="text-slate-200">Multiplayer → Add Server</span> })}
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            data-testid="invite-friends-btn"
+            onClick={() => setShowInvite(true)}
+            className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-xl bg-emerald-500 px-3 text-xs font-semibold text-emerald-950 hover:bg-emerald-400"
+          >
+            <Share2 className="h-3.5 w-3.5" />
+            {t('invite.btn')}
+          </button>
+          <button
+            type="button"
+            data-testid="diagnose-join-btn"
+            onClick={() => setShowDiagnose(true)}
+            className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-xl border border-white/[0.08] bg-white/[0.03] px-3 text-xs font-medium text-slate-200 hover:bg-white/[0.07]"
+          >
+            <HelpCircle className="h-3.5 w-3.5" />
+            {t('diag.btn')}
+          </button>
+        </div>
       </div>
 
       <Row icon={<Monitor className="h-4 w-4" />} title={t('join.thisPc')} desc={t('join.thisPcDesc')}>
@@ -514,6 +547,18 @@ export function JoinInfoCard({
           </div>
           <p className="text-slate-500">{tr('join.firewall', { allow: <span className="text-slate-200">Allow</span> })}</p>
         </div>
+      )}
+      {showInvite && <InviteModal serverId={serverId} onClose={() => setShowInvite(false)} />}
+      {showDiagnose && (
+        <DiagnoseJoinModal
+          serverId={serverId}
+          onClose={() => setShowDiagnose(false)}
+          onOpenInvite={() => setShowInvite(true)}
+          onFocusPlayit={handleUsePlayit}
+          onStartServer={onStartServer}
+          onOpenHybrid={onOpenHybrid}
+          onOpenProperties={onOpenProperties}
+        />
       )}
     </div>
   );
