@@ -51,7 +51,8 @@ test('Pterodactyl backend: 429 retry, auth error, WS console + token expiring/ex
       kind: 'pterodactyl' as const,
       name: servers[0].name,
       host: '127.0.0.1',
-      port: 25565,
+      // Cổng không ai dùng: tránh ping trúng server Minecraft thật đang chạy trên máy (25565)
+      port: 1,
       panelUrl: baseUrl,
       panelApiKey: mock.apiKey,
       panelServerId: mock.serverId,

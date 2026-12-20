@@ -47,6 +47,7 @@ import {
   getStatus as playitGetStatus,
   onServerDeleted as playitOnServerDeleted,
   pingTunnel as playitPing,
+  retryVoiceTunnel as playitRetryVoice,
   setEnabled as playitSetEnabled,
   startLink as playitStartLink,
   unlink as playitUnlink,
@@ -227,6 +228,11 @@ export function registerIpcHandlers(getWindow: () => BrowserWindow | null): void
 
   // playit.gg: mở server cho bạn bè qua Internet, không cần mở port, không lộ IP
   handle('playit:status', (serverId: unknown) => playitGetStatus(String(serverId)));
+  handle('playit:openAccount', async () => {
+    await shell.openExternal('https://playit.gg/account');
+    return { ok: true };
+  });
+  handle('playit:retryVoice', (serverId: unknown) => playitRetryVoice(String(serverId)));
   handle('playit:link', async () => {
     const { url } = playitStartLink();
     // Chỉ mở đúng trang liên kết của playit

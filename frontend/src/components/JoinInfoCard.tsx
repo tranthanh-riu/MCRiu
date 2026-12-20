@@ -10,6 +10,7 @@ import {
   HelpCircle,
   Home,
   Loader2,
+  Mic,
   Monitor,
   Network,
   Share2,
@@ -84,6 +85,13 @@ interface PlayitStatus {
   agentRunning: boolean;
   accountStatus: string | null;
   tunnel: { address: string; numericAddress: string; pending: boolean; disabled: boolean } | null;
+  voice: {
+    address: string | null;
+    pending: boolean;
+    needsFirstStart: boolean;
+    restartNeeded: boolean;
+    problem: 'verify-email' | 'premium' | 'error' | null;
+  } | null;
   error: string | null;
 }
 
@@ -267,6 +275,50 @@ function PlayitRow({
             </p>
           )}
           {address && <p className="text-slate-500">{t('playit.pingHint')}</p>}
+          {address && st.voice && (
+            <div className="mt-1 rounded-lg border border-violet-500/20 bg-violet-500/[0.05] px-2.5 py-2" data-testid="playit-voice">
+              <p className="flex flex-wrap items-center gap-1.5 text-slate-300">
+                <Mic className="h-3.5 w-3.5 text-violet-300" />
+                <span className="font-medium">{t('voice.title')}</span>
+                {st.voice.address ? (
+                  <span className="text-emerald-300" data-testid="playit-voice-address">
+                    {t('voice.ready', { addr: st.voice.address })}
+                  </span>
+                ) : st.voice.problem ? null : (
+                  <span className="inline-flex items-center gap-1 text-slate-400">
+                    <Loader2 className="h-3 w-3 animate-spin" /> {t('voice.preparing')}
+                  </span>
+                )}
+              </p>
+              {st.voice.problem === 'verify-email' && (
+                <div className="mt-1 space-y-1">
+                  <p className="text-amber-300/90" data-testid="playit-voice-verify">{t('voice.verifyEmail')}</p>
+                  <div className="flex flex-wrap gap-2">
+                    <button type="button" className={btnGhost} onClick={() => run(() => ipc('playit:openAccount'))}>
+                      {t('voice.openPlayit')}
+                    </button>
+                    <button type="button" className={btnGhost} disabled={busy} onClick={() => run(() => ipc('playit:retryVoice', serverId))}>
+                      {t('voice.retry')}
+                    </button>
+                  </div>
+                </div>
+              )}
+              {st.voice.problem === 'premium' && <p className="mt-1 text-rose-400">{t('voice.premium')}</p>}
+              {st.voice.problem === 'error' && (
+                <p className="mt-1 text-rose-400">
+                  {t('voice.error')}{' '}
+                  <button type="button" className="text-emerald-400 hover:underline" onClick={() => run(() => ipc('playit:retryVoice', serverId))}>
+                    {t('voice.retry')}
+                  </button>
+                </p>
+              )}
+              {st.voice.address && st.voice.needsFirstStart && <p className="mt-1 text-amber-300/90">{t('voice.firstStart')}</p>}
+              {st.voice.restartNeeded && <p className="mt-1 text-amber-300/90" data-testid="playit-voice-restart">{t('voice.restart')}</p>}
+              {st.voice.address && !st.voice.needsFirstStart && !st.voice.restartNeeded && (
+                <p className="mt-1 text-slate-500">{t('voice.hint')}</p>
+              )}
+            </div>
+          )}
           {(st.error || err) && <p className="text-rose-400">{err ?? st.error}</p>}
         </div>
       )}

@@ -433,6 +433,42 @@ test.describe('A2 (IP Warning) & B6 (i18n VI/EN)', () => {
     await expect(page.getByTestId('offline-reenabled-notice')).toBeVisible();
     const propsAfterReenable = fs.readFileSync(path.join(serverDir, 'server.properties'), 'utf8');
     expect(propsAfterReenable).toContain('online-mode=true');
+
+    // 6. Voice chat qua playit: tài khoản chưa xác minh email -> hướng dẫn; xong -> hiện địa chỉ & nhắc khởi động lại
+    const mockVoice = async (voice: Record<string, unknown>) => {
+      await ctx.app.evaluate(({ ipcMain }, v) => {
+        ipcMain.removeHandler('playit:status');
+        ipcMain.handle('playit:status', async () => ({
+          ok: true,
+          data: {
+            bundled: true,
+            linked: true,
+            ownedByPanel: true,
+            claim: null,
+            enabled: true,
+            serverRunning: true,
+            agentRunning: true,
+            accountStatus: 'email-not-verified',
+            tunnel: { address: 'mc-x.joinmc.link', numericAddress: '1.2.3.4:30000', pending: false, disabled: false },
+            voice: v,
+            error: null,
+          },
+        }));
+      }, voice);
+      await page.reload();
+      await page.locator('[data-testid="server-card"][data-server-id="paper-offline-warn"]').click();
+    };
+    await mockVoice({ address: null, pending: false, needsFirstStart: false, restartNeeded: false, problem: 'verify-email' });
+    await expect(page.getByTestId('playit-voice-verify')).toContainText('xác minh email');
+    await mockVoice({
+      address: 'voice-x.gl.at.ply.gg:41000',
+      pending: false,
+      needsFirstStart: false,
+      restartNeeded: true,
+      problem: null,
+    });
+    await expect(page.getByTestId('playit-voice-address')).toContainText('voice-x.gl.at.ply.gg:41000');
+    await expect(page.getByTestId('playit-voice-restart')).toContainText('Khởi động lại server');
   });
 
   test('Vanilla -> Fabric & Chế độ hỗn hợp: nút hiển thị đúng loại server & khung xanh khi có plugin đăng nhập', async () => {

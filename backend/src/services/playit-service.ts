@@ -15,7 +15,8 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { getSetting, setSetting } from '../db/store.js';
-import { getServer, listServers, onAnyServerEvent } from './server-manager.js';
+import { getServer, getServerDir, getServerRow, listServers, onAnyServerEvent } from './server-manager.js';
+import { detectVoiceChat, readVoiceHost, writeVoiceHost } from './voice-chat.js';
 
 const API_BASE = 'https://api.playit.gg';
 const CLAIM_TIMEOUT_MS = 10 * 60_000;
@@ -232,6 +233,11 @@ interface ServerTunnelPref {
   enabled: boolean;
   tunnelId?: string;
   localPort?: number;
+  /** Đường hầm UDP cho mod Simple Voice Chat */
+  voiceTunnelId?: string;
+  voiceLocalPort?: number;
+  /** Giá trị voice_host app đã ghi vào cấu hình mod (để gỡ ra khi tắt playit) */
+  voiceHostWritten?: string;
 }
 function readPrefs(): Record<string, ServerTunnelPref> {
   try {
@@ -296,7 +302,7 @@ function isTunnelActiveInPrefs(tunnelId: string): boolean {
   const existingServerIds = new Set(listServers().map((s) => s.id));
   const prefs = readPrefs();
   for (const [sid, pref] of Object.entries(prefs)) {
-    if (existingServerIds.has(sid) && pref.tunnelId === tunnelId) {
+    if (existingServerIds.has(sid) && (pref.tunnelId === tunnelId || pref.voiceTunnelId === tunnelId)) {
       return true;
     }
   }
@@ -336,6 +342,7 @@ export async function onServerDeleted(serverId: string): Promise<void> {
   const prefs = readPrefs();
   const pref = prefs[serverId];
   const tunnelId = pref?.tunnelId;
+  const voiceTunnelId = pref?.voiceTunnelId;
 
   if (pref) {
     delete prefs[serverId];
@@ -353,6 +360,12 @@ export async function onServerDeleted(serverId: string): Promise<void> {
       }
     }
   }
+  if (voiceTunnelId) {
+    const secret = readSecret();
+    if (secret && !(await tryDeleteRemoteTunnel(voiceTunnelId, secret))) addPendingDelete(voiceTunnelId);
+  }
+  voiceProblems.delete(serverId);
+  voiceRestartNeeded.delete(serverId);
 
   cachedRun = null;
   syncProcess();
@@ -457,7 +470,10 @@ async function ensureTunnel(serverId: string): Promise<void> {
     if (pref.tunnelId && all.includes(pref.tunnelId)) {
       // Đổi port server → tạo lại đường hầm với port mới
       const t = run.tunnels.find((x) => x.id === pref.tunnelId);
-      if (!t || t.local_port === port) return;
+      if (!t || t.local_port === port) {
+        await ensureVoiceTunnel(serverId, run, secret);
+        return;
+      }
       await api('/tunnels/delete', { tunnel_id: pref.tunnelId }, secret).catch(() => {});
     }
 
@@ -482,8 +498,116 @@ async function ensureTunnel(serverId: string): Promise<void> {
     latestPrefs[serverId] = { ...(latestPrefs[serverId] ?? pref), enabled: true, tunnelId: created.id, localPort: port };
     writePrefs(latestPrefs);
     cachedRun = null;
+    await ensureVoiceTunnel(serverId, run, secret);
   } finally {
     ensureInFlight--;
+  }
+}
+
+// ---------- đường hầm UDP cho Simple Voice Chat ----------
+
+/** verify-email: tài khoản playit chưa xác minh email (playit bắt buộc với đường hầm UDP tự chọn) */
+type VoiceProblem = 'verify-email' | 'premium' | 'error';
+const voiceProblems = new Map<string, VoiceProblem>();
+/** Server đang chạy mà voice_host vừa đổi → cần khởi động lại để mod đọc lại cấu hình */
+const voiceRestartNeeded = new Set<string>();
+
+function voiceInfoFor(serverId: string) {
+  const row = getServerRow(serverId);
+  if (!row || (row.kind && row.kind !== 'local')) return null;
+  return detectVoiceChat(getServerDir(serverId));
+}
+
+async function ensureVoiceTunnel(serverId: string, run: AgentRunData, secret: string): Promise<void> {
+  const info = voiceInfoFor(serverId);
+  const pref = readPrefs()[serverId] ?? { enabled: true };
+  const all = [...run.tunnels.map((t) => t.id), ...run.pending.map((t) => t.id)];
+
+  if (!info?.installed) {
+    // Đã gỡ mod → xoá đường hầm thoại cũ
+    if (pref.voiceTunnelId) {
+      if (!(await tryDeleteRemoteTunnel(pref.voiceTunnelId, secret))) addPendingDelete(pref.voiceTunnelId);
+      const p = readPrefs();
+      if (p[serverId]) {
+        delete p[serverId].voiceTunnelId;
+        delete p[serverId].voiceLocalPort;
+        writePrefs(p);
+      }
+      cachedRun = null;
+    }
+    voiceProblems.delete(serverId);
+    return;
+  }
+
+  if (pref.voiceTunnelId && all.includes(pref.voiceTunnelId)) {
+    const t = run.tunnels.find((x) => x.id === pref.voiceTunnelId);
+    if (!t || t.local_port === info.port) return;
+    // Đổi cổng thoại → tạo lại
+    await tryDeleteRemoteTunnel(pref.voiceTunnelId, secret);
+  }
+
+  const row = getServerRow(serverId);
+  const name = `MCRiu - ${String(row?.name || serverId).slice(0, 44)} (voice)`;
+  try {
+    const created = await api<{ id: string }>(
+      '/tunnels/create',
+      {
+        name,
+        tunnel_type: null,
+        // playit bắt buộc mô tả phần mềm cho đường hầm UDP tự chọn
+        tunnel_description: 'Simple Voice Chat',
+        port_type: 'udp',
+        port_count: 1,
+        origin: { type: 'agent', data: { agent_id: run.agent_id, local_ip: '127.0.0.1', local_port: info.port } },
+        enabled: true,
+        alloc: null,
+        firewall_id: null,
+        proxy_protocol: null,
+      },
+      secret,
+    );
+    recentlyCreated.set(created.id, Date.now());
+    const p = readPrefs();
+    p[serverId] = { ...(p[serverId] ?? pref), voiceTunnelId: created.id, voiceLocalPort: info.port };
+    writePrefs(p);
+    voiceProblems.delete(serverId);
+    cachedRun = null;
+  } catch (err) {
+    const msg = (err as Error).message;
+    voiceProblems.set(
+      serverId,
+      /RequiresVerifiedAccount/i.test(msg) ? 'verify-email' : /Premium/i.test(msg) ? 'premium' : 'error',
+    );
+    console.log(`[playit] Không tạo được đường hầm thoại: ${msg}`);
+  }
+}
+
+/** Ghi địa chỉ playit vào voice_host khi đường hầm thoại đã sẵn sàng */
+function syncVoiceHost(serverId: string, host: string): void {
+  const info = voiceInfoFor(serverId);
+  if (!info?.installed || !info.configPath || !info.configExists) return;
+  if (writeVoiceHost(info.configPath, host)) {
+    const p = readPrefs();
+    if (p[serverId]) {
+      p[serverId].voiceHostWritten = host;
+      writePrefs(p);
+    }
+    if (isServerOn(serverId)) voiceRestartNeeded.add(serverId);
+  }
+}
+
+/** Tắt playit cho server → gỡ voice_host do app ghi, để chơi LAN vẫn nói chuyện được */
+function clearVoiceHost(serverId: string): void {
+  const pref = readPrefs()[serverId];
+  if (!pref?.voiceHostWritten) return;
+  const info = voiceInfoFor(serverId);
+  if (info?.configPath && readVoiceHost(info.configPath) === pref.voiceHostWritten) {
+    writeVoiceHost(info.configPath, '');
+  }
+  const p = readPrefs();
+  if (p[serverId]) {
+    delete p[serverId].voiceHostWritten;
+    writePrefs(p);
   }
 }
 
@@ -584,6 +708,15 @@ export interface PlayitServerStatus {
     pending: boolean;
     disabled: boolean;
   } | null;
+  /** null = server không cài Simple Voice Chat */
+  voice: {
+    address: string | null;
+    pending: boolean;
+    /** Chưa có file cấu hình: cần bật server 1 lần */
+    needsFirstStart: boolean;
+    restartNeeded: boolean;
+    problem: VoiceProblem | null;
+  } | null;
   error: string | null;
 }
 
@@ -600,8 +733,19 @@ export async function getStatus(serverId: string): Promise<PlayitServerStatus> {
     agentRunning: !!child,
     accountStatus: null,
     tunnel: null,
+    voice: null,
     error: lastError,
   };
+  const vInfo = voiceInfoFor(serverId);
+  if (vInfo?.installed) {
+    status.voice = {
+      address: null,
+      pending: false,
+      needsFirstStart: !vInfo.configExists,
+      restartNeeded: voiceRestartNeeded.has(serverId),
+      problem: voiceProblems.get(serverId) ?? null,
+    };
+  }
   if (!secret || !pref?.tunnelId) return status;
   try {
     const run = await getRunData(secret);
@@ -623,6 +767,17 @@ export async function getStatus(serverId: string): Promise<PlayitServerStatus> {
       // Đường hầm đã bị xoá trên web playit → tạo lại khi bật
       status.tunnel = null;
     }
+    if (status.voice && pref.voiceTunnelId) {
+      const vt = run.tunnels.find((x) => x.id === pref.voiceTunnelId);
+      if (vt) {
+        const host = `${vt.custom_domain || vt.assigned_domain}:${vt.port.from}`;
+        status.voice.address = host;
+        if (pref.enabled) syncVoiceHost(serverId, host);
+        status.voice.restartNeeded = voiceRestartNeeded.has(serverId);
+      } else if (run.pending.some((x) => x.id === pref.voiceTunnelId)) {
+        status.voice.pending = true;
+      }
+    }
   } catch (err) {
     if (err instanceof PlayitApiError && err.kind === 'auth') {
       status.error = 'Khoá liên kết playit không còn hợp lệ (có thể đã bị xoá trên playit.gg). Hãy liên kết lại.';
@@ -640,6 +795,7 @@ export async function setEnabled(serverId: string, enabled: boolean): Promise<Pl
   prefs[serverId] = { ...(prefs[serverId] ?? {}), enabled };
   writePrefs(prefs);
   lastError = null;
+  if (!enabled) clearVoiceHost(serverId);
   if (enabled && readSecret()) {
     try {
       await ensureTunnel(serverId);
@@ -677,12 +833,23 @@ export async function unlink(): Promise<void> {
   if (fs.existsSync(path.join(dir, OWNED_MARKER))) {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+  for (const k of Object.keys(readPrefs())) clearVoiceHost(k);
   const prefs = readPrefs();
   for (const k of Object.keys(prefs)) prefs[k] = { enabled: prefs[k].enabled };
   writePrefs(prefs);
   writePendingDeletes([]);
   cachedRun = null;
   claim = null;
+}
+
+/** Thử tạo lại đường hầm thoại (vd. sau khi người dùng đã xác minh email playit) */
+export async function retryVoiceTunnel(serverId: string): Promise<PlayitServerStatus> {
+  const secret = readSecret();
+  if (secret && readPrefs()[serverId]?.enabled) {
+    const run = await getRunData(secret, 0);
+    await ensureVoiceTunnel(serverId, run, secret);
+  }
+  return getStatus(serverId);
 }
 
 /** Đo thời gian bắt tay TCP tới địa chỉ đường hầm (máy chủ playit gần nhất) */
@@ -721,11 +888,16 @@ export function initPlayit(): void {
   if (unsubscribe) return;
   unsubscribe = onAnyServerEvent((serverId, event) => {
     if (event.type !== 'status') return;
+    if (event.status === 'starting') voiceRestartNeeded.delete(serverId);
     if (!readPrefs()[serverId]?.enabled) return;
     if (event.status === 'running' || event.status === 'starting') {
       void ensureTunnel(serverId).catch((err) => {
         lastError = `Không tạo được đường hầm: ${(err as Error).message}`;
       }).finally(syncProcess);
+      if (event.status === 'running') {
+        // Mod thoại tạo file cấu hình lúc khởi động; ghi voice_host kể cả khi không mở trang server
+        for (const ms of [8_000, 30_000]) setTimeout(() => void getStatus(serverId).catch(() => {}), ms);
+      }
     } else {
       syncProcess();
     }
@@ -737,6 +909,7 @@ export function initPlayit(): void {
   for (const k of Object.keys(prefs)) {
     if (!ids.has(k)) {
       if (prefs[k]?.tunnelId) addPendingDelete(prefs[k].tunnelId);
+      if (prefs[k]?.voiceTunnelId) addPendingDelete(prefs[k].voiceTunnelId!);
       delete prefs[k];
       changed = true;
     }
