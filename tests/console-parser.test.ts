@@ -294,3 +294,12 @@ test('formatRestartDivider: formats Vietnamese and English restart divider lines
   assert.equal(formatRestartDivider(ts, 'vi'), '— Server đã khởi động lại lúc 09:05 —');
   assert.equal(formatRestartDivider(ts, 'en'), '— Server restarted at 09:05 —');
 });
+
+test('parseConsoleLine: crash vì mod làm cho Minecraft khác (classTweaker/accessWidener) → chỉ đích danh mod', () => {
+  const ctx = { port: 25565, requiredJavaMajor: null, capturingModIssue: false };
+  const a = parseConsoleLine('Caused by: java.lang.RuntimeException: Failed to read classTweaker file from mod modernfix', ctx);
+  assert.equal(a.fatalError?.code, 'MOD_WRONG_MINECRAFT');
+  assert.equal(a.fatalError?.badModId, 'modernfix');
+  const b = parseConsoleLine('[11:17:39] [main/ERROR]: Failed to read accessWidener file from mod c2me-base', ctx);
+  assert.equal(b.fatalError?.badModId, 'c2me-base');
+});

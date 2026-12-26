@@ -3,13 +3,16 @@ export type FatalErrorCode =
   | 'OUT_OF_MEMORY'
   | 'UNSUPPORTED_JAVA'
   | 'EULA_REQUIRED'
-  | 'MOD_DEPENDENCY';
+  | 'MOD_DEPENDENCY'
+  | 'MOD_WRONG_MINECRAFT';
 
 export interface ParsedFatalError {
   code: FatalErrorCode;
   message: string;
   suggestJavaMajor?: number;
   missingMods?: string[];
+  /** Mod id gây lỗi (MOD_WRONG_MINECRAFT) để giao diện hiện nút "Tắt mod này" */
+  badModId?: string;
 }
 
 export interface ParsedPluginError {
@@ -206,6 +209,18 @@ export function parseConsoleLine(rawLine: string, ctx: ConsoleParserContext): Pa
     effects.fatalError = {
       code: 'EULA_REQUIRED',
       message: 'Bạn cần chấp nhận Minecraft EULA trước khi khởi động server.',
+    };
+  }
+
+  // 5b. Mod Fabric build cho Minecraft bản cũ chạy trên 26.x (hoặc ngược lại):
+  //   "Failed to read classTweaker file from mod modernfix" / "... accessWidener file from mod X"
+  const wrongMcMatch = clean.match(/Failed to read (?:classTweaker|accessWidener|access widener) file from mod ([A-Za-z0-9_.-]+)/i);
+  if (wrongMcMatch) {
+    const modId = wrongMcMatch[1];
+    effects.fatalError = {
+      code: 'MOD_WRONG_MINECRAFT',
+      badModId: modId,
+      message: `Server dừng vì mod "${modId}" làm cho phiên bản Minecraft khác, không chạy được trên server này. Tắt mod này (hoặc cài bản đúng phiên bản) rồi bật lại server.`,
     };
   }
 

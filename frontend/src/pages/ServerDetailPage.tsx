@@ -68,10 +68,12 @@ export function ServerDetailPage({ serverId, onBack, onDeleted, onOpenJavaManage
   });
   const [logs, setLogs] = useState<ConsoleLine[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [disablingMod, setDisablingMod] = useState(false);
   const [crashAlert, setCrashAlert] = useState<{
     message: string;
     willAutoRestart: boolean;
     suggestJavaMajor?: number;
+    badModId?: string;
   } | null>(null);
   const [pluginErrors, setPluginErrors] = useState<PluginRuntimeError[]>([]);
   const [paperBehindReleases, setPaperBehindReleases] = useState<number | null>(null);
@@ -213,6 +215,7 @@ export function ServerDetailPage({ serverId, onBack, onDeleted, onOpenJavaManage
           message: event.message,
           willAutoRestart: event.willAutoRestart,
           suggestJavaMajor: event.suggestJavaMajor,
+          badModId: event.badModId,
         });
       } else if (event.type === 'eula_required') {
         setShowEula(true);
@@ -612,6 +615,27 @@ export function ServerDetailPage({ serverId, onBack, onDeleted, onOpenJavaManage
               )}
             </div>
           </div>
+          {crashAlert.badModId && (
+            <button
+              data-testid="crash-disable-mod"
+              disabled={disablingMod}
+              onClick={async () => {
+                const modId = crashAlert.badModId!;
+                setDisablingMod(true);
+                try {
+                  const res = await ipc<{ fileName: string; name: string }>('addons:disableByModId', server.id, modId);
+                  setCrashAlert({ message: t('server.crashModDisabled', { name: res.name }), willAutoRestart: false });
+                } catch (e) {
+                  setCrashAlert({ ...crashAlert, message: e instanceof Error ? e.message : String(e) });
+                } finally {
+                  setDisablingMod(false);
+                }
+              }}
+              className="shrink-0 rounded-lg bg-rose-500 px-3.5 py-2 text-xs font-semibold text-white hover:bg-rose-400 disabled:opacity-60"
+            >
+              {t('server.crashDisableMod', { mod: crashAlert.badModId })}
+            </button>
+          )}
           {crashAlert.suggestJavaMajor && (
             <button
               onClick={() => {

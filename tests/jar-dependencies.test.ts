@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import AdmZip from 'adm-zip';
-import { analyzeJarCompatibility, inspectJarFile } from '../backend/src/services/jar-inspector.js';
+import { analyzeJarCompatibility, inspectJarFile, minecraftVersionMatches } from '../backend/src/services/jar-inspector.js';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mcriu-jar-deps-'));
 
@@ -85,3 +85,50 @@ type="required"
 });
 
 test.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+
+
+function fabricJarWithAw(mc: unknown, awHeader: string | null, extra: Record<string, Buffer> = {}): string {
+  const mod: Record<string, unknown> = { id: 'demo', version: '1', depends: { minecraft: mc } };
+  const files: Record<string, Buffer> = { ...extra };
+  if (awHeader) {
+    mod.accessWidener = 'demo.accesswidener';
+    files['demo.accesswidener'] = Buffer.from(`${awHeader}\naccessible class net/minecraft/Foo\n`);
+  }
+  return writeJar(`aw-${Math.random().toString(36).slice(2)}.jar`, fabricJar(mod, files));
+}
+
+const verdict = (file: string, mc: string) =>
+  analyzeJarCompatibility(inspectJarFile(file), 'fabric', mc, new Set(['fabric-api']), []);
+
+test('Fabric: mod build cho Minecraft cũ (intermediary, kiểu ModernFix) bị chặn trên 26.x, vẫn được trên 1.21', () => {
+  const oldMod = fabricJarWithAw('>=1.16.2', 'accessWidener\tv2\tintermediary');
+  assert.equal(verdict(oldMod, '26.4').wrongMinecraft, true);
+  assert.equal(verdict(oldMod, '26.4').severity, 'error');
+  assert.equal(verdict(oldMod, '1.21.4').wrongMinecraft, false);
+
+  const refmapOnly = fabricJarWithAw('*', null, {
+    'demo.refmap.json': Buffer.from(JSON.stringify({ mappings: {}, data: { 'named:intermediary': {} } })),
+  });
+  assert.equal(inspectJarFile(refmapOnly).mappingNamespace, 'intermediary');
+  assert.equal(verdict(refmapOnly, '26.1.2').wrongMinecraft, true);
+
+  const newMod = fabricJarWithAw('~26.1', 'accessWidener v1 official');
+  assert.equal(verdict(newMod, '26.1.2').severity, 'ok');
+  assert.equal(verdict(newMod, '26.4').wrongMinecraft, true, '~26.1 không gồm 26.4');
+  assert.equal(verdict(newMod, '1.21.11').wrongMinecraft, true);
+});
+
+test('minecraftVersionMatches: các dạng điều kiện phiên bản của Fabric', () => {
+  assert.equal(minecraftVersionMatches(['>=26.1 <27'], '26.4'), true);
+  assert.equal(minecraftVersionMatches(['>=26.1 <27'], '27.0'), false);
+  assert.equal(minecraftVersionMatches(['~1.21.4'], '1.21.5'), true);
+  assert.equal(minecraftVersionMatches(['~1.21.4'], '1.22'), false);
+  assert.equal(minecraftVersionMatches(['1.21.x'], '1.21.11'), true);
+  assert.equal(minecraftVersionMatches(['1.21.x'], '26.1.2'), false);
+  assert.equal(minecraftVersionMatches(['1.21.10', '1.21.11'], '1.21.11'), true);
+  assert.equal(minecraftVersionMatches(['*'], '26.1.2'), true);
+  assert.equal(minecraftVersionMatches(['^1.20'], '1.21.4'), true);
+  assert.equal(minecraftVersionMatches(['>1.21.11'], '26.1.2'), true);
+  assert.equal(minecraftVersionMatches(['weird-thing'], '26.1.2'), null);
+  assert.equal(minecraftVersionMatches(undefined, '26.1.2'), null);
+});

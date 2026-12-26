@@ -97,7 +97,7 @@ export type ServerEvent =
   | { type: 'log'; line: ConsoleLine }
   | { type: 'status'; status: ServerStatus; lastError?: string | null; installMessage?: string; installProgress?: number }
   | { type: 'metrics'; metrics: ServerMetrics }
-  | { type: 'crash'; message: string; willAutoRestart: boolean; suggestJavaMajor?: number }
+  | { type: 'crash'; message: string; willAutoRestart: boolean; suggestJavaMajor?: number; badModId?: string }
   | { type: 'eula_required'; message: string }
   | { type: 'plugin_error'; pluginErrors: PluginRuntimeError[] }
   | { type: 'paper_outdated'; behind: number | null };
@@ -1130,6 +1130,7 @@ export async function startServer(serverId: string, opts?: { isRestart?: boolean
         message: fatal.message,
         willAutoRestart: false,
         suggestJavaMajor,
+        badModId: fatal.badModId,
       });
       return;
     }

@@ -7,6 +7,7 @@ import { setDataDir } from '../backend/src/config.js';
 import { getSetting, readStore, setSetting, writeStore } from '../backend/src/db/store.js';
 import {
   _resetPlayitStateForTest,
+  _setWarmupRetryMsForTest,
   cleanupOrphanTunnels,
   onServerDeleted,
   OWNED_MARKER,
@@ -496,6 +497,7 @@ test('playit: AgentVersionTooOld → chạy tạm playit.exe để agent báo ph
       return makeJsonResponse({ status: 'success', data: null });
     }) as typeof fetch;
 
+    _setWarmupRetryMsForTest(50);
     await setEnabled('srv-fresh', true);
     assert.equal(createCalls, 2);
     const prefs = JSON.parse(getSetting('playit.servers', '{}'));
@@ -512,4 +514,79 @@ test('playit: phiên bản khai khi liên kết khớp bản playit.exe đóng g
   const bundled = /releases\/download\/v(\d+\.\d+\.\d+)\//.exec(script)?.[1];
   assert.ok(bundled, 'không đọc được phiên bản trong fetch-playit.mjs');
   assert.equal(PLAYIT_AGENT_VERSION, `playit ${bundled}`);
+});
+
+function seedOneServer(id: string) {
+  const store = readStore();
+  store.servers = [
+    {
+      id,
+      name: id,
+      type: 'paper',
+      mcVersion: '1.21.4',
+      loaderVersion: null,
+      jarFile: 'server.jar',
+      minRamMb: 512,
+      maxRamMb: 1024,
+      port: 25565,
+      javaPath: null,
+      jvmArgs: '',
+      autoRestart: false,
+      eulaAccepted: true,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    },
+  ];
+  writeStore(store);
+}
+
+const RUNDATA_OK = {
+  status: 'success',
+  data: { agent_id: 'agent-1', agent_type: 'self-managed', account_status: 'ready', tunnels: [], pending: [], account_features: {} },
+};
+
+test('playit: bị giới hạn (429) thì ngừng gửi yêu cầu, không thử lại dồn dập', async () => {
+  const env = setupEnv();
+  const origFetch = globalThis.fetch;
+  try {
+    seedOneServer('srv-rate');
+    let calls = 0;
+    globalThis.fetch = (async () => {
+      calls++;
+      return new Response('{}', { status: 429, headers: { 'Retry-After': '120' } });
+    }) as typeof fetch;
+
+    await setEnabled('srv-rate', true);
+    await setEnabled('srv-rate', true);
+    await setEnabled('srv-rate', true);
+    assert.equal(calls, 1, 'sau lần 429 đầu tiên không được gửi thêm yêu cầu nào');
+  } finally {
+    globalThis.fetch = origFetch;
+    env.cleanup();
+  }
+});
+
+test('playit: nhiều lượt bật cùng lúc cho một server chỉ tạo đường hầm một lần', async () => {
+  const env = setupEnv();
+  const origFetch = globalThis.fetch;
+  try {
+    seedOneServer('srv-dup');
+    let creates = 0;
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith('/agents/rundata')) return makeJsonResponse(RUNDATA_OK);
+      if (url.endsWith('/tunnels/create')) {
+        creates++;
+        await new Promise((r) => setTimeout(r, 50));
+        return makeJsonResponse({ status: 'success', data: { id: 'tun-once' } });
+      }
+      return makeJsonResponse({ status: 'success', data: null });
+    }) as typeof fetch;
+
+    await Promise.all([setEnabled('srv-dup', true), setEnabled('srv-dup', true), setEnabled('srv-dup', true)]);
+    assert.equal(creates, 1);
+  } finally {
+    globalThis.fetch = origFetch;
+    env.cleanup();
+  }
 });

@@ -32,6 +32,13 @@ export interface JarMetadata {
   environment?: 'client' | 'server' | '*';
   dependencies: string[];
   softDependencies: string[];
+  /**
+   * Kiểu đánh dấu mã game mà mod Fabric được build theo (đọc từ accessWidener/classTweaker hoặc refmap).
+   * "intermediary" = Minecraft bản cũ (đến 1.21.x, mã game còn bị làm rối); "official" = bản 26.x trở đi.
+   */
+  mappingNamespace?: string;
+  /** Giá trị "minecraft" trong depends của fabric.mod.json (chuỗi hoặc danh sách) */
+  minecraftPredicates?: string[];
   /** Mod id có sẵn nhờ file này: "provides" và các mod nhúng bên trong (META-INF/jars, Fabric jar-in-jar) */
   providedIds?: string[];
   commands: JarCommand[];
@@ -44,6 +51,8 @@ export interface CompatibilityReport {
   messages: string[];
   wrongKind?: boolean;
   clientOnly?: boolean;
+  /** Mod Fabric làm cho phiên bản Minecraft khác (server sẽ không khởi động được) */
+  wrongMinecraft?: boolean;
   missingDependencies: string[];
   suggestedServerIds?: Array<{ id: string; name: string; type: ServerType }>;
 }
@@ -71,6 +80,98 @@ function collectFabricProvided(zip: AdmZip, parsed: Record<string, unknown>, dep
     }
   }
   return out;
+}
+
+/** Đọc kiểu đánh dấu mã game của mod Fabric: dòng đầu accessWidener/classTweaker, hoặc refmap của mixin. */
+function readFabricNamespace(zip: AdmZip, parsed: Record<string, unknown>): string | undefined {
+  const awPath = typeof parsed.accessWidener === 'string' ? parsed.accessWidener : typeof parsed.classTweaker === 'string' ? parsed.classTweaker : null;
+  if (awPath) {
+    const first = zip.getEntry(awPath)?.getData().toString('utf8').split(/\r?\n/, 1)[0] ?? '';
+    // "accessWidener\tv2\tintermediary" | "classTweaker v1 official"
+    const ns = first.trim().split(/\s+/)[2];
+    if (ns) return ns.toLowerCase();
+  }
+  for (const e of zip.getEntries()) {
+    if (!/refmap\.json$/i.test(e.entryName)) continue;
+    try {
+      const data = (JSON.parse(e.getData().toString('utf8')) as { data?: Record<string, unknown> }).data ?? {};
+      if (Object.keys(data).some((k) => /intermediary/i.test(k))) return 'intermediary';
+    } catch {
+      // refmap hỏng: bỏ qua
+    }
+  }
+  return undefined;
+}
+
+/** Minecraft 26.x trở đi không còn làm rối mã game: mod build cho bản cũ ("intermediary") không chạy được. */
+export function isUnobfuscatedMinecraft(mcVersion: string): boolean {
+  const major = Number(/^(\d+)\./.exec(mcVersion)?.[1]);
+  return Number.isFinite(major) && major >= 26;
+}
+
+type Ver = [number, number, number];
+function parseVer(v: string): Ver | null {
+  const m = /^(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:[-+].*)?$/.exec(v.trim());
+  if (!m) return null;
+  return [Number(m[1]), Number(m[2] ?? 0), Number(m[3] ?? 0)];
+}
+function cmpVer(a: Ver, b: Ver): number {
+  for (let i = 0; i < 3; i++) if (a[i] !== b[i]) return a[i] - b[i];
+  return 0;
+}
+
+/** Kiểm 1 điều kiện kiểu Fabric (vd ">=1.21 <1.22", "~26.1", "1.21.x", "*"). null = không hiểu được. */
+function matchPredicate(pred: string, server: Ver): boolean | null {
+  const parts = pred.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return true;
+  for (const part of parts) {
+    if (part === '*' || part.toLowerCase() === 'x') continue;
+    const m = /^(>=|<=|>|<|=|~|\^)?(.+)$/.exec(part);
+    if (!m) return null;
+    const op = m[1] ?? '';
+    const raw = m[2];
+    if (/[xX*]/.test(raw)) {
+      if (op) return null;
+      const segs = raw.split('.');
+      for (let i = 0; i < segs.length && i < 3; i++) {
+        if (/^[xX*]$/.test(segs[i])) break;
+        const n = Number(segs[i]);
+        if (!Number.isFinite(n)) return null;
+        if (server[i] !== n) return false;
+      }
+      continue;
+    }
+    const v = parseVer(raw);
+    if (!v) return null;
+    const c = cmpVer(server, v);
+    const segCount = raw.split(/[-+]/)[0].split('.').length;
+    let ok: boolean;
+    switch (op) {
+      case '>=': ok = c >= 0; break;
+      case '<=': ok = c <= 0; break;
+      case '>': ok = c > 0; break;
+      case '<': ok = c < 0; break;
+      case '~': ok = c >= 0 && server[0] === v[0] && (segCount < 2 || server[1] === v[1]); break;
+      case '^': ok = c >= 0 && server[0] === v[0]; break;
+      default: ok = c === 0;
+    }
+    if (!ok) return false;
+  }
+  return true;
+}
+
+/** true/false nếu xác định được mod có hợp phiên bản Minecraft của server; null nếu không chắc. */
+export function minecraftVersionMatches(predicates: string[] | undefined, mcVersion: string): boolean | null {
+  if (!predicates || predicates.length === 0) return null;
+  const server = parseVer(mcVersion);
+  if (!server) return null;
+  let unknown = false;
+  for (const p of predicates) {
+    const r = matchPredicate(p, server);
+    if (r === true) return true;
+    if (r === null) unknown = true;
+  }
+  return unknown ? null : false;
 }
 
 function readZipText(zip: AdmZip, entryPath: string): string | null {
@@ -250,6 +351,13 @@ export function inspectJarFile(jarPath: string): JarMetadata {
         unknown
       >;
       const minecraftRange = dependsObj.minecraft ? String(dependsObj.minecraft) : undefined;
+      const mcDep = dependsObj.minecraft;
+      const minecraftPredicates = Array.isArray(mcDep)
+        ? mcDep.map((x) => String(x))
+        : mcDep !== undefined
+        ? [String(mcDep)]
+        : undefined;
+      const mappingNamespace = readFabricNamespace(zip, parsed);
       const providedIds = Array.from(collectFabricProvided(zip, parsed));
       const provided = new Set(providedIds);
       const dependencies = Object.keys(dependsObj).filter(
@@ -276,6 +384,8 @@ export function inspectJarFile(jarPath: string): JarMetadata {
         dependencies,
         softDependencies: [],
         providedIds,
+        minecraftPredicates,
+        mappingNamespace,
         commands: [],
         permissions: [],
         iconDataUrl: readZipIcon(zip, iconPath),
@@ -375,6 +485,7 @@ export function analyzeJarCompatibility(
   let severity: 'ok' | 'warn' | 'error' = 'ok';
   let wrongKind = false;
   let clientOnly = false;
+  let wrongMinecraft = false;
 
   const elevate = (level: 'warn' | 'error') => {
     if (level === 'error') severity = 'error';
@@ -424,6 +535,23 @@ export function analyzeJarCompatibility(
     }
   }
 
+  // Mod Fabric build cho Minecraft khác phiên bản server
+  if (meta.detectedLoaders.includes('fabric') && serverType === 'fabric') {
+    if (isUnobfuscatedMinecraft(mcVersion) && meta.mappingNamespace === 'intermediary') {
+      elevate('error');
+      wrongMinecraft = true;
+      messages.push(
+        `Mod này làm cho Minecraft bản cũ (1.21.x trở về trước), không chạy được trên Minecraft ${mcVersion} và sẽ làm server không khởi động được. Hãy tìm bản dành cho ${mcVersion} trong Kho tìm kiếm.`
+      );
+    } else if (minecraftVersionMatches(meta.minecraftPredicates, mcVersion) === false) {
+      elevate('error');
+      wrongMinecraft = true;
+      messages.push(
+        `Mod này chỉ hỗ trợ Minecraft ${meta.minecraftPredicates!.join(' hoặc ')}, server đang là ${mcVersion}. Hãy tìm bản đúng phiên bản trong Kho tìm kiếm.`
+      );
+    }
+  }
+
   // Missing dependencies check
   const missingDependencies: string[] = [];
   for (const dep of meta.dependencies) {
@@ -461,6 +589,7 @@ export function analyzeJarCompatibility(
     messages,
     wrongKind,
     clientOnly,
+    wrongMinecraft,
     missingDependencies,
     suggestedServerIds,
   };

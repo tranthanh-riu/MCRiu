@@ -69,6 +69,9 @@ import {
   listInstalledAddonsAsync,
   readAddonConfigFile,
   restoreTrashItem,
+  disableAddonByModId,
+  purgeTrashItem,
+  emptyTrash,
   saveAddonConfigFile,
   searchAddons,
   toggleAddonAsync,
@@ -470,12 +473,20 @@ export function registerIpcHandlers(getWindow: () => BrowserWindow | null): void
     }
     return installFromLocalFile(String(serverId), b.tempPath, b.fileName, b.strategy, 'upload');
   });
+  handle('addons:disableByModId', (serverId: unknown, modId: unknown) =>
+    disableAddonByModId(String(serverId), String(modId))
+  );
   handle('addons:toggle', (serverId: unknown, fileName: unknown, enable: unknown) =>
     toggleAddonAsync(String(serverId), String(fileName), Boolean(enable))
   );
   handle('addons:delete', (serverId: unknown, fileName: unknown) =>
     deleteAddonAsync(String(serverId), String(fileName))
   );
+  handle('addons:purgeTrash', (serverId: unknown, trashId: unknown) => {
+    purgeTrashItem(String(serverId), String(trashId));
+    return { ok: true };
+  });
+  handle('addons:emptyTrash', (serverId: unknown) => ({ removed: emptyTrash(String(serverId)) }));
   handle('addons:restoreTrash', (serverId: unknown, trashId: unknown) =>
     restoreTrashItem(String(serverId), String(trashId))
   );

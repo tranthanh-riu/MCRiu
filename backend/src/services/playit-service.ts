@@ -82,7 +82,12 @@ export class PlayitApiError extends Error {
   }
 }
 
+/** playit.gg trả 429 → ngừng gọi API một lúc (mọi lệnh gọi trong lúc này báo lỗi ngay, không gửi đi) */
+let rateLimitedUntil = 0;
+const RATE_MSG = 'playit.gg đang giới hạn yêu cầu, thử lại sau ít phút.';
+
 async function api<T>(apiPath: string, body: unknown, secret?: string | null): Promise<T> {
+  if (Date.now() < rateLimitedUntil) throw new PlayitApiError('rate', RATE_MSG);
   const headers: Record<string, string> = { 'Content-Type': 'application/json', Accept: 'application/json' };
   if (secret) headers.Authorization = `Agent-Key ${secret.trim()}`;
   let res: Response;
@@ -96,7 +101,11 @@ async function api<T>(apiPath: string, body: unknown, secret?: string | null): P
   } catch (err) {
     throw new PlayitApiError('network', `Không kết nối được playit.gg (${(err as Error).message}). Kiểm tra mạng.`);
   }
-  if (res.status === 429) throw new PlayitApiError('rate', 'playit.gg đang giới hạn yêu cầu, thử lại sau ít phút.');
+  if (res.status === 429) {
+    const after = Number(res.headers.get('retry-after'));
+    rateLimitedUntil = Date.now() + (Number.isFinite(after) && after > 0 ? Math.min(after, 600) * 1000 : 60_000);
+    throw new PlayitApiError('rate', RATE_MSG);
+  }
   const text = await res.text();
   let json: { status?: string; data?: unknown };
   try {
@@ -221,7 +230,22 @@ export function _waitClaimLoop(): Promise<void> {
   return claimLoop ?? Promise.resolve();
 }
 
+/**
+ * Chạy tạm playit.exe để agent vừa liên kết kết nối lần đầu: playit.gg ghi nhận phiên bản agent
+ * (tránh AgentVersionTooOld) và trang "Agent Setup" trên web không còn báo "Agent is offline".
+ */
+let AFTER_LINK_WARMUP_MS = 30_000;
+function warmUpAgent(ms: number): void {
+  warmupCount++;
+  syncProcess();
+  setTimeout(() => {
+    warmupCount--;
+    syncProcess();
+  }, ms).unref?.();
+}
+
 async function refreshAfterLink(): Promise<void> {
+  warmUpAgent(AFTER_LINK_WARMUP_MS);
   // Server nào đã bật "mở cho bạn bè" và đang chạy thì tạo đường hầm + chạy playit luôn
   for (const id of enabledServerIds()) {
     try {
@@ -324,6 +348,16 @@ export function _resetPlayitStateForTest(): void {
   recentlyCreated.clear();
   lastError = null;
   claim = null;
+  rateLimitedUntil = 0;
+  ensureByServer.clear();
+  WARMUP_RETRY_MS = 10_000;
+  AFTER_LINK_WARMUP_MS = 30_000;
+  warmupCount = 0;
+}
+
+/** Chỉ dùng cho test: rút ngắn thời gian chờ giữa các lần thử lại */
+export function _setWarmupRetryMsForTest(ms: number): void {
+  WARMUP_RETRY_MS = ms;
 }
 
 /**
@@ -473,9 +507,9 @@ async function createTunnel(body: Record<string, unknown>, secret: string): Prom
   warmupCount++;
   try {
     if (!child) startProcess();
-    const deadline = Date.now() + 60_000;
-    while (Date.now() < deadline) {
-      await sleep(3000);
+    // Thử lại thưa (10 giây/lần, tối đa 6 lần) để không bị playit.gg giới hạn yêu cầu
+    for (let attempt = 0; attempt < 6; attempt++) {
+      await sleep(WARMUP_RETRY_MS);
       try {
         return await api<{ id: string }>('/tunnels/create', body, secret);
       } catch (err) {
@@ -492,7 +526,18 @@ async function createTunnel(body: Record<string, unknown>, secret: string): Prom
   }
 }
 
-async function ensureTunnel(serverId: string): Promise<void> {
+/** Mỗi server chỉ một lượt tạo đường hầm cùng lúc (bật server phát 2 sự kiện + bấm công tắc) */
+const ensureByServer = new Map<string, Promise<void>>();
+
+function ensureTunnel(serverId: string): Promise<void> {
+  const running = ensureByServer.get(serverId);
+  if (running) return running;
+  const p = ensureTunnelOnce(serverId).finally(() => ensureByServer.delete(serverId));
+  ensureByServer.set(serverId, p);
+  return p;
+}
+
+async function ensureTunnelOnce(serverId: string): Promise<void> {
   const secret = readSecret();
   if (!secret) return;
   const server = getServer(serverId);
@@ -648,6 +693,7 @@ let childLog: string[] = [];
 let stoppingChild = false;
 /** Số lượt đang cần chạy tạm playit.exe để agent báo phiên bản (xem createTunnel) */
 let warmupCount = 0;
+let WARMUP_RETRY_MS = 10_000;
 
 function pushLog(chunk: Buffer): void {
   for (const line of chunk.toString('utf8').split(/\r?\n/)) {

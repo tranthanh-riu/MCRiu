@@ -281,6 +281,28 @@ export function restoreTrashItem(serverId: string, trashId: string): { restoredF
   return { restoredFileName: meta.originalFileName, needsRestart };
 }
 
+/** Xoá hẳn một mục trong thùng rác (không khôi phục được nữa). */
+export function purgeTrashItem(serverId: string, trashId: string): void {
+  const trashDir = getTrashDir(serverId);
+  const itemDir = safeResolve(trashDir, trashId);
+  if (itemDir === path.resolve(trashDir) || !fs.existsSync(path.join(itemDir, 'meta.json'))) {
+    throw new Error('Không tìm thấy mục này trong thùng rác.');
+  }
+  fs.rmSync(itemDir, { recursive: true, force: true });
+}
+
+/** Dọn sạch thùng rác của server. Trả về số mục đã xoá. */
+export function emptyTrash(serverId: string): number {
+  const trashDir = getTrashDir(serverId);
+  let count = 0;
+  for (const entry of fs.readdirSync(trashDir, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    fs.rmSync(path.join(trashDir, entry.name), { recursive: true, force: true });
+    count++;
+  }
+  return count;
+}
+
 function verifyFileHash(filePath: string, expectedHash?: string, algorithm: 'sha512' | 'sha1' = 'sha512'): string {
   const hash = crypto.createHash(algorithm);
   const buf = fs.readFileSync(filePath);
@@ -411,6 +433,16 @@ export async function listInstalledAddonsAsync(serverId: string): Promise<{
     addons,
     trash: [],
   };
+}
+
+/** Tắt mod theo mod id (dùng cho nút "Tắt mod này" khi server crash vì mod). Trả về tên file đã tắt. */
+export async function disableAddonByModId(serverId: string, modId: string): Promise<{ fileName: string; name: string }> {
+  const wanted = modId.trim().toLowerCase();
+  const { addons } = await listInstalledAddonsAsync(serverId);
+  const hit = addons.find((a) => a.enabled && a.meta.id.toLowerCase() === wanted);
+  if (!hit) throw new Error(`Không tìm thấy mod "${modId}" đang bật trong server này.`);
+  await toggleAddonAsync(serverId, hit.fileName, false);
+  return { fileName: hit.fileName, name: hit.meta.name };
 }
 
 export async function toggleAddonAsync(
@@ -1240,8 +1272,9 @@ export async function installFromLocalFile(
     const allServers = listServers().map((s) => ({ id: s.id, name: s.name, type: s.type }));
     const compatibility = analyzeJarCompatibility(meta, serverType, mcVersion, installedIds, allServers);
 
-    // Block wrong-kind jars (e.g. Fabric mod dropped into Paper server) — never install them
-    if (compatibility.wrongKind) {
+    // Block wrong-kind jars (e.g. Fabric mod dropped into Paper server) and Fabric mods built for
+    // another Minecraft version (server would crash at startup) — never install them
+    if (compatibility.wrongKind || compatibility.wrongMinecraft) {
       fs.rmSync(tempPath, { force: true });
       return {
         installed: [],

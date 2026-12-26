@@ -597,6 +597,26 @@ export function AddonsManager({
     }
   };
 
+  const handlePurgeTrash = async (trashId: string, name: string) => {
+    if (!(await confirm(t('addons.purgeConfirm', { name })))) return;
+    try {
+      await ipc('addons:purgeTrash', server.id, trashId);
+      await loadInstalled();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleEmptyTrash = async () => {
+    if (!(await confirm(t('addons.emptyTrashConfirm', { count: trash.length })))) return;
+    try {
+      await ipc('addons:emptyTrash', server.id);
+      await loadInstalled();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
   const handleExportJson = async () => {
     try {
       const data = await ipc<Record<string, unknown>>('addons:export', server.id);
@@ -1070,9 +1090,20 @@ export function AddonsManager({
             <div className="rounded-2xl border border-slate-800 bg-slate-900/80 p-4">
               <div className="flex items-center justify-between">
                 <h3 className="text-sm font-semibold text-white">{t('addons.trashTitle')}</h3>
-                <button onClick={() => setShowTrash(false)} className="text-slate-400 hover:text-white">
-                  <X className="h-4 w-4" />
-                </button>
+                <div className="flex items-center gap-2">
+                  {trash.length > 0 && (
+                    <button
+                      onClick={handleEmptyTrash}
+                      data-testid="trash-empty-btn"
+                      className="inline-flex items-center gap-1 rounded-lg bg-red-600/15 px-2.5 py-1 text-xs font-medium text-red-300 hover:bg-red-600/25"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" /> {t('addons.emptyTrashBtn')}
+                    </button>
+                  )}
+                  <button onClick={() => setShowTrash(false)} className="text-slate-400 hover:text-white">
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
               </div>
               {trash.length === 0 ? (
                 <p className="mt-2 text-xs text-slate-400">{t('addons.trashEmpty')}</p>
@@ -1093,12 +1124,21 @@ export function AddonsManager({
                           {item.originalFileName} • {new Date(item.deletedAt).toLocaleString(locale)}
                         </div>
                       </div>
-                      <button
-                        onClick={() => handleRestoreTrash(item.id, item.name)}
-                        className="inline-flex items-center gap-1 rounded-lg bg-emerald-600/20 px-2.5 py-1.5 font-medium text-emerald-300 hover:bg-emerald-600/30"
-                      >
-                        <RotateCcw className="h-3.5 w-3.5" /> {t('addons.restoreBtn')}
-                      </button>
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        <button
+                          onClick={() => handleRestoreTrash(item.id, item.name)}
+                          className="inline-flex items-center gap-1 rounded-lg bg-emerald-600/20 px-2.5 py-1.5 font-medium text-emerald-300 hover:bg-emerald-600/30"
+                        >
+                          <RotateCcw className="h-3.5 w-3.5" /> {t('addons.restoreBtn')}
+                        </button>
+                        <button
+                          onClick={() => handlePurgeTrash(item.id, item.name)}
+                          data-testid={`trash-purge-${item.id}`}
+                          className="inline-flex items-center gap-1 rounded-lg bg-red-600/15 px-2.5 py-1.5 font-medium text-red-300 hover:bg-red-600/25"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" /> {t('addons.purgeBtn')}
+                        </button>
+                      </div>
                     </div>
                   ))}
                 </div>

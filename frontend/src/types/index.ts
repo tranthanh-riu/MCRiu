@@ -95,7 +95,7 @@ export type WsEvent =
   | { type: 'log'; line: ConsoleLine }
   | { type: 'status'; status: ServerStatus; lastError?: string | null; installMessage?: string; installProgress?: number }
   | { type: 'metrics'; metrics: ServerMetrics }
-  | { type: 'crash'; message: string; willAutoRestart: boolean; suggestJavaMajor?: number }
+  | { type: 'crash'; message: string; willAutoRestart: boolean; suggestJavaMajor?: number; badModId?: string }
   | { type: 'eula_required'; message: string }
   | { type: 'plugin_error'; pluginErrors: PluginRuntimeError[] }
   | { type: 'paper_outdated'; behind: number | null };
