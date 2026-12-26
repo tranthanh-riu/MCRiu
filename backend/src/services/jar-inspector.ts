@@ -32,6 +32,8 @@ export interface JarMetadata {
   environment?: 'client' | 'server' | '*';
   dependencies: string[];
   softDependencies: string[];
+  /** Mod id có sẵn nhờ file này: "provides" và các mod nhúng bên trong (META-INF/jars, Fabric jar-in-jar) */
+  providedIds?: string[];
   commands: JarCommand[];
   permissions: JarPermission[];
   iconDataUrl?: string;
@@ -44,6 +46,31 @@ export interface CompatibilityReport {
   clientOnly?: boolean;
   missingDependencies: string[];
   suggestedServerIds?: Array<{ id: string; name: string; type: ServerType }>;
+}
+
+/** Mod id mà Fabric Loader tự cung cấp (Loader 0.15+ đã kèm sẵn MixinExtras) */
+const FABRIC_BUILTIN_IDS = new Set(['minecraft', 'java', 'fabricloader', 'fabric-loader', 'mixinextras']);
+
+/** Gom id từ "provides" và các jar nhúng (jar-in-jar), đi sâu tối đa 3 tầng. */
+function collectFabricProvided(zip: AdmZip, parsed: Record<string, unknown>, depth = 0, out = new Set<string>()): Set<string> {
+  if (Array.isArray(parsed.provides)) for (const p of parsed.provides) out.add(String(p).toLowerCase());
+  if (depth >= 3 || !Array.isArray(parsed.jars)) return out;
+  for (const j of parsed.jars as Array<{ file?: unknown }>) {
+    const file = j && typeof j.file === 'string' ? j.file : null;
+    const entry = file ? zip.getEntry(file) : null;
+    if (!entry) continue;
+    try {
+      const inner = new (getAdmZip())(entry.getData());
+      const text = inner.getEntry('fabric.mod.json')?.getData().toString('utf8');
+      if (!text) continue;
+      const innerParsed = JSON.parse(text) as Record<string, unknown>;
+      if (innerParsed.id) out.add(String(innerParsed.id).toLowerCase());
+      collectFabricProvided(inner, innerParsed, depth + 1, out);
+    } catch {
+      // jar nhúng hỏng: bỏ qua
+    }
+  }
+  return out;
 }
 
 function readZipText(zip: AdmZip, entryPath: string): string | null {
@@ -223,8 +250,11 @@ export function inspectJarFile(jarPath: string): JarMetadata {
         unknown
       >;
       const minecraftRange = dependsObj.minecraft ? String(dependsObj.minecraft) : undefined;
-      const ignoreKeys = new Set(['minecraft', 'java', 'fabricloader', 'fabric-loader']);
-      const dependencies = Object.keys(dependsObj).filter((k) => !ignoreKeys.has(k.toLowerCase()));
+      const providedIds = Array.from(collectFabricProvided(zip, parsed));
+      const provided = new Set(providedIds);
+      const dependencies = Object.keys(dependsObj).filter(
+        (k) => !FABRIC_BUILTIN_IDS.has(k.toLowerCase()) && !provided.has(k.toLowerCase())
+      );
 
       const iconPath =
         typeof parsed.icon === 'string'
@@ -245,6 +275,7 @@ export function inspectJarFile(jarPath: string): JarMetadata {
         environment,
         dependencies,
         softDependencies: [],
+        providedIds,
         commands: [],
         permissions: [],
         iconDataUrl: readZipIcon(zip, iconPath),
@@ -285,8 +316,10 @@ export function inspectJarFile(jarPath: string): JarMetadata {
             const depId = String(dep.modId || '');
             if (depId === 'minecraft' && dep.versionRange) {
               minecraftRange = String(dep.versionRange);
-            } else if (depId && !['minecraft', 'forge', 'neoforge'].includes(depId.toLowerCase())) {
-              if (dep.mandatory !== false && dep.type !== 'optional') {
+            } else if (depId && !['minecraft', 'forge', 'neoforge', 'mixinextras'].includes(depId.toLowerCase())) {
+              // NeoForge: type = required | optional | incompatible | discouraged; Forge cũ: mandatory = true/false
+              const depType = dep.type ? String(dep.type).toLowerCase() : 'required';
+              if (dep.mandatory !== false && depType === 'required') {
                 dependencies.push(depId);
               }
             }

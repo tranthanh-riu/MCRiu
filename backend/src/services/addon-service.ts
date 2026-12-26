@@ -533,6 +533,7 @@ export function listInstalledAddons(serverId: string): {
     if (item.enabled) {
       installedIds.add(item.meta.id.toLowerCase());
       installedIds.add(item.meta.name.toLowerCase());
+      for (const pid of item.meta.providedIds ?? []) installedIds.add(pid);
     }
   }
 
@@ -1231,7 +1232,11 @@ export async function installFromLocalFile(
         : inspectJarFile(tempPath);
 
     const current = listInstalledAddons(serverId);
-    const installedIds = new Set<string>(current.addons.filter((a) => a.enabled).map((a) => a.meta.id.toLowerCase()));
+    const installedIds = new Set<string>(
+      current.addons
+        .filter((a) => a.enabled)
+        .flatMap((a) => [a.meta.id.toLowerCase(), ...(a.meta.providedIds ?? [])])
+    );
     const allServers = listServers().map((s) => ({ id: s.id, name: s.name, type: s.type }));
     const compatibility = analyzeJarCompatibility(meta, serverType, mcVersion, installedIds, allServers);
 
