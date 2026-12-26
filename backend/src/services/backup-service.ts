@@ -8,6 +8,8 @@ import { getServer, getServerDir, getServerRow, sendCommand, startServer, stopSe
 import { getActiveWorldName } from './world-service.js';
 import { getFileAdapter, getRemoteBackend, isRemoteServer } from '../backends/registry.js';
 import { PterodactylBackend } from '../backends/pterodactyl-backend.js';
+import { SshBackend } from '../backends/ssh-backend.js';
+import { shQuote } from '../backends/ssh-connection.js';
 import { downloadFile } from '../utils/http.js';
 import { getServerProperties } from './file-service.js';
 import { assertSafeZipEntry, safeResolve } from '../utils/path-guard.js';
@@ -84,6 +86,9 @@ export async function createBackup(
   if (isRemoteServer(row)) {
     if (row.kind === 'pterodactyl') {
       return createPterodactylBackup(serverId, noteWorldName, onProgress);
+    }
+    if (row.kind === 'ssh') {
+      return createSshArchiveBackup(serverId, noteWorldName, onProgress);
     }
     return createRemoteFileByFileBackup(serverId, noteWorldName, onProgress);
   }
@@ -227,6 +232,86 @@ async function createPterodactylBackup(
     const stat = fs.statSync(destFile);
     return { fileName, sizeBytes: stat.size, createdAt: stat.mtime.toISOString(), worldName };
   }
+}
+
+/** VPS: nén world bằng tar ngay trên VPS, tải 1 file về rồi đóng gói .zip như backup thường */
+async function createSshArchiveBackup(
+  serverId: string,
+  noteWorldName?: string,
+  onProgress?: (percent: number, message: string) => void
+): Promise<BackupInfo> {
+  const backend = getRemoteBackend(serverId);
+  if (!(backend instanceof SshBackend)) throw new Error('Server này không phải VPS.');
+  const conn = backend.getConnection();
+  const dir = backend.getRemoteDir();
+  const adapter = getFileAdapter(serverId);
+  const props = await getServerProperties(serverId).catch(() => ({} as Record<string, string>));
+  const worldName = noteWorldName || props['level-name'] || 'world';
+  if (!/^[\w .\-]+$/.test(worldName)) throw new Error('Tên world không hợp lệ.');
+  const backupDir = getServerBackupDir(serverId);
+
+  const now = new Date();
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const stamp = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}_${pad(now.getHours())}-${pad(
+    now.getMinutes()
+  )}-${pad(now.getSeconds())}`;
+  const fileName = `${stamp}_${worldName}.zip`;
+  const destZip = safeResolve(backupDir, fileName);
+
+  const running = backend.getStatus() === 'running';
+  if (running) {
+    try {
+      await sendCommand(serverId, 'save-off');
+      await sendCommand(serverId, 'save-all flush');
+      await sleep(3000);
+    } catch {
+      // bỏ qua nếu không gửi được lệnh
+    }
+  }
+
+  const tmpDir = path.join(getDataDir(), 'remote_backup_tmp', `${serverId}_${Date.now()}`);
+  const localTgz = `${tmpDir}.tgz`;
+  fs.mkdirSync(tmpDir, { recursive: true });
+  const remoteArchive = '.mcriu/backup.tgz';
+  try {
+    onProgress?.(5, 'Đang nén world trên VPS...');
+    const folders = [worldName, `${worldName}_nether`, `${worldName}_the_end`].map(shQuote).join(' ');
+    const script = [
+      `cd ${shQuote(dir)} || exit 3`,
+      'mkdir -p .mcriu',
+      'set --',
+      `for f in ${folders}; do [ -d "$f" ] && set -- "$@" "$f"; done`,
+      '[ $# -eq 0 ] && { echo NOWORLD; exit 0; }',
+      `tar czf ${remoteArchive} --exclude=session.lock "$@" 2>&1 | tail -n 3`,
+      'echo PACKED',
+    ].join('\n');
+    const res = await conn.exec(`sh -c ${shQuote(script)}`, { timeoutMs: 30 * 60_000 });
+    if (res.stdout.includes('NOWORLD')) throw new Error(`Không thấy thư mục world "${worldName}" trên VPS.`);
+    if (!res.stdout.includes('PACKED')) throw new Error(`Không nén được world trên VPS: ${(res.stderr || res.stdout).trim().slice(-200)}`);
+
+    onProgress?.(40, 'Đang tải bản nén từ VPS về máy...');
+    await adapter.download(remoteArchive, localTgz);
+
+    onProgress?.(80, 'Đang giải nén...');
+    const tar = await import('tar');
+    await tar.x({ file: localTgz, cwd: tmpDir, strict: true, preservePaths: false });
+
+    onProgress?.(92, 'Đang nén file backup .zip...');
+    const zip = new (getAdmZip())();
+    zip.addLocalFolder(tmpDir);
+    zip.writeZip(destZip);
+    onProgress?.(100, 'Backup hoàn tất!');
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+    fs.rmSync(localTgz, { force: true });
+    await conn.exec(`rm -f ${shQuote(`${dir}/${remoteArchive}`)}`).catch(() => null);
+    if (running) {
+      await sendCommand(serverId, 'save-on').catch(() => {});
+    }
+  }
+
+  const stat = fs.statSync(destZip);
+  return { fileName, sizeBytes: stat.size, createdAt: stat.mtime.toISOString(), worldName };
 }
 
 async function createRemoteFileByFileBackup(

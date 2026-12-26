@@ -17,6 +17,10 @@ import {
 import { ipc } from '../api/client';
 import type { ServerSummary, ServerType } from '../types';
 import { useI18n } from '../i18n';
+import { SshServerPanel } from './SshServerPanel';
+
+/** VPS qua SSH: đang hoàn thiện, tạm ẩn trong bản phát hành */
+const SHOW_SSH = false;
 
 interface CheckItem {
   id: string;
@@ -280,13 +284,18 @@ export function RemoteServerWizardModal({ onCreated, onClose }: RemoteServerWiza
                 <p className="mt-1 text-[11px] text-slate-400">{t('remote.pteroDesc')}</p>
               </button>
 
+              {SHOW_SSH && (
               <button
                 type="button"
-                onClick={() => setSelectedKind('ssh')}
+                data-testid="remote-kind-ssh"
+                onClick={() => {
+                  setSelectedKind('ssh');
+                  setError(null);
+                }}
                 className={`rounded-xl border p-3.5 text-left transition ${
                   selectedKind === 'ssh'
                     ? 'border-emerald-500 bg-emerald-500/10'
-                    : 'border-slate-800 bg-slate-950/60 opacity-75 hover:border-slate-700'
+                    : 'border-slate-800 bg-slate-950/60 hover:border-slate-700'
                 }`}
               >
                 <div className="flex items-center justify-between text-xs font-semibold text-white">
@@ -297,6 +306,7 @@ export function RemoteServerWizardModal({ onCreated, onClose }: RemoteServerWiza
                 </div>
                 <p className="mt-1 text-[11px] text-slate-400">{t('remote.sshDesc')}</p>
               </button>
+              )}
 
               <button
                 type="button"
@@ -320,15 +330,7 @@ export function RemoteServerWizardModal({ onCreated, onClose }: RemoteServerWiza
               </div>
             )}
 
-            {selectedKind === 'ssh' && (
-              <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 text-xs text-amber-200">
-                {tr('remote.sshNote', {
-                  ssh: <strong>VPS SSH</strong>,
-                  ptero: <strong>Pterodactyl / Pelican</strong>,
-                  ftp: <strong>FTP/SFTP + RCON</strong>,
-                })}
-              </div>
-            )}
+            {SHOW_SSH && selectedKind === 'ssh' && <SshServerPanel onCreated={onCreated} onClose={onClose} />}
 
             {selectedKind === 'pterodactyl' && (
               <div className="space-y-4">

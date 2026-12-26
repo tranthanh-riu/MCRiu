@@ -4,6 +4,7 @@ import { readStore, type StoredServer } from '../db/store.js';
 import { LocalFsAdapter } from './file-adapters/local-fs.js';
 import { FtpRconBackend } from './ftp-rcon-backend.js';
 import { PterodactylBackend } from './pterodactyl-backend.js';
+import { SshBackend } from './ssh-backend.js';
 import {
   LOCAL_CAPABILITIES,
   type FileAdapter,
@@ -44,6 +45,8 @@ export function getRemoteBackend(serverId: string): ServerBackend | null {
     backend = new FtpRconBackend(row, emit);
   } else if (row.kind === 'pterodactyl') {
     backend = new PterodactylBackend(row, emit);
+  } else if (row.kind === 'ssh') {
+    backend = new SshBackend(row, emit);
   } else {
     throw new Error(`Loại server từ xa "${row.kind}" sẽ được kích hoạt ở giai đoạn tiếp theo.`);
   }

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Save, Search, Sliders } from 'lucide-react';
+import { Eye, EyeOff, Save, Search, Sliders } from 'lucide-react';
 import { ipc } from '../api/client';
 import type { ServerSummary } from '../types';
 import { useT, type MessageKey } from '../i18n';
@@ -10,6 +10,8 @@ interface PropFieldDef {
   labelKey: MessageKey;
   descKey: MessageKey;
   type: 'text' | 'number' | 'boolean' | 'select';
+  /** Ẩn giá trị như mật khẩu, có nút con mắt để xem (vd. seed) */
+  secret?: boolean;
   options?: Array<{ value: string; labelKey: MessageKey }>;
   defaultVal: string;
 }
@@ -57,7 +59,7 @@ const PROPERTY_FIELDS: PropFieldDef[] = [
   { key: 'spawn-monsters', labelKey: 'props.spawnMonsters.label', descKey: 'props.spawnMonsters.desc', type: 'boolean', defaultVal: 'true' },
   { key: 'spawn-animals', labelKey: 'props.spawnAnimals.label', descKey: 'props.spawnAnimals.desc', type: 'boolean', defaultVal: 'true' },
   { key: 'spawn-npcs', labelKey: 'props.spawnNpcs.label', descKey: 'props.spawnNpcs.desc', type: 'boolean', defaultVal: 'true' },
-  { key: 'level-seed', labelKey: 'props.levelSeed.label', descKey: 'props.levelSeed.desc', type: 'text', defaultVal: '' },
+  { key: 'level-seed', labelKey: 'props.levelSeed.label', descKey: 'props.levelSeed.desc', type: 'text', defaultVal: '', secret: true },
 ];
 
 export function PropertiesEditor({
@@ -71,6 +73,14 @@ export function PropertiesEditor({
   const confirm = useConfirm();
   const [props, setProps] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
+  const [shownSecrets, setShownSecrets] = useState<Set<string>>(new Set());
+  const toggleSecret = (key: string) =>
+    setShownSecrets((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
   const [saving, setSaving] = useState(false);
   const [filter, setFilter] = useState('');
   const [msg, setMsg] = useState<string | null>(null);
@@ -191,13 +201,35 @@ export function PropertiesEditor({
                 )}
               </div>
 
-              {field.type === 'text' && (
+              {field.type === 'text' && !field.secret && (
                 <input
                   type="text"
                   value={val}
                   onChange={(e) => setVal(field.key, e.target.value)}
                   className="mt-2.5 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-white outline-none focus:border-emerald-500"
                 />
+              )}
+
+              {field.type === 'text' && field.secret && (
+                <div className="relative mt-2.5">
+                  <input
+                    type={shownSecrets.has(field.key) ? 'text' : 'password'}
+                    value={val}
+                    autoComplete="off"
+                    data-testid={`prop-secret-${field.key}`}
+                    onChange={(e) => setVal(field.key, e.target.value)}
+                    className="w-full rounded-lg border border-slate-700 bg-slate-950 py-1.5 pl-3 pr-9 font-mono text-xs text-white outline-none focus:border-emerald-500"
+                  />
+                  <button
+                    type="button"
+                    data-testid={`prop-secret-toggle-${field.key}`}
+                    onClick={() => toggleSecret(field.key)}
+                    title={shownSecrets.has(field.key) ? t('props.hideValue') : t('props.showValue')}
+                    className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded-md p-1 text-slate-400 hover:bg-white/[0.06] hover:text-slate-100"
+                  >
+                    {shownSecrets.has(field.key) ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                  </button>
+                </div>
               )}
 
               {field.type === 'number' && (

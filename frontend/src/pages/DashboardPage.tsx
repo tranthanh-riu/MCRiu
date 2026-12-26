@@ -21,6 +21,7 @@ import type { ServerSummary } from '../types';
 import { StatusBadge } from '../components/StatusBadge';
 import { EulaModal } from '../components/EulaModal';
 import { useT } from '../i18n';
+import { FriendAddressChip } from '../components/FriendAddressChip';
 
 // Màu và chữ viết tắt cho từng loại server
 const TYPE_STYLE: Record<string, { label: string; short: string; tile: string }> = {
@@ -34,18 +35,6 @@ const TYPE_STYLE: Record<string, { label: string; short: string; tile: string }>
 
 function typeStyle(type: string) {
   return TYPE_STYLE[type] || { label: type, short: type.slice(0, 2), tile: 'from-slate-300 to-slate-500 text-slate-900' };
-}
-
-function StatTile({ icon, label, value, accent }: { icon: React.ReactNode; label: string; value: string; accent: string }) {
-  return (
-    <div className="surface flex items-center gap-3.5 px-4 py-3.5">
-      <div className={`flex h-10 w-10 items-center justify-center rounded-xl ${accent}`}>{icon}</div>
-      <div>
-        <div className="tabular text-xl font-semibold leading-tight text-white">{value}</div>
-        <div className="text-xs text-slate-400">{label}</div>
-      </div>
-    </div>
-  );
 }
 
 interface DashboardPageProps {
@@ -215,6 +204,7 @@ export function DashboardPage({
             <RefreshCw className="h-4 w-4" />
           </button>
           <button
+            data-testid="open-remote-btn"
             onClick={onOpenRemote}
             className="inline-flex h-10 items-center gap-2 whitespace-nowrap rounded-xl border border-indigo-500/30 bg-indigo-500/10 px-4 text-sm font-semibold text-indigo-300 hover:bg-indigo-500/20"
           >
@@ -238,25 +228,20 @@ export function DashboardPage({
       </div>
 
       {servers.length > 0 && (
-        <div className="mt-6 grid grid-cols-1 gap-3 sm:grid-cols-3">
-          <StatTile
-            icon={<Server className="h-5 w-5" />}
-            label={t('dash.statTotal')}
-            value={String(servers.length)}
-            accent="bg-white/[0.06] text-slate-200"
-          />
-          <StatTile
-            icon={<Play className="h-5 w-5" />}
-            label={t('dash.statRunning')}
-            value={String(runningCount)}
-            accent="bg-emerald-500/15 text-emerald-400"
-          />
-          <StatTile
-            icon={<Users className="h-5 w-5" />}
-            label={t('dash.statPlayers')}
-            value={String(playersOnline)}
-            accent="bg-sky-500/15 text-sky-400"
-          />
+        <div className="mt-5 flex flex-wrap items-center gap-x-5 gap-y-2 rounded-xl border border-white/[0.06] bg-white/[0.02] px-4 py-2.5 text-sm" data-testid="dash-stats">
+          <span className="inline-flex items-center gap-2 text-slate-400">
+            <Server className="h-4 w-4" />
+            <span className="font-semibold text-white">{servers.length}</span> {t('dash.unitServers')}
+          </span>
+          <span className="inline-flex items-center gap-2 text-slate-400">
+            <span className={`h-2 w-2 rounded-full ${runningCount > 0 ? 'animate-pulse bg-emerald-400' : 'bg-slate-600'}`} />
+            <span className={`font-semibold ${runningCount > 0 ? 'text-emerald-300' : 'text-white'}`}>{runningCount}</span>{' '}
+            {t('dash.unitRunning')}
+          </span>
+          <span className="inline-flex items-center gap-2 text-slate-400">
+            <Users className="h-4 w-4" />
+            <span className="font-semibold text-white">{playersOnline}</span> {t('dash.unitPlayers')}
+          </span>
         </div>
       )}
 
@@ -296,7 +281,7 @@ export function DashboardPage({
           </div>
         </div>
       ) : (
-        <div data-testid="server-list" className="mt-6 grid grid-cols-1 gap-4 xl:grid-cols-2">
+        <div data-testid="server-list" className="mt-6 grid grid-cols-1 gap-4 xl:grid-cols-2 min-[1700px]:grid-cols-3">
           {servers.map((srv) => {
             const isRunning = srv.status === 'running' || srv.status === 'starting';
             const ts = typeStyle(srv.type);
@@ -387,6 +372,10 @@ export function DashboardPage({
                       />
                     </div>
                   </div>
+                )}
+
+                {(!srv.kind || srv.kind === 'local') && (
+                  <FriendAddressChip serverId={srv.id} running={srv.status === 'running'} />
                 )}
 
                 {srv.rootDir && (

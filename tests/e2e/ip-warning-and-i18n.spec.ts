@@ -504,6 +504,7 @@ test.describe('A2 (IP Warning) & B6 (i18n VI/EN)', () => {
 
     // 1. Server Vanilla hiện nút "Thêm hỗ trợ mod (Fabric)" và nút chế độ hỗn hợp -> bấm chế độ hỗn hợp sẽ giới thiệu sang Fabric
     await page.locator('[data-testid="server-card"][data-server-id="vanilla-hybrid-ui"]').click();
+    await page.getByTestId('tab-players').click();
     await expect(page.getByTestId('convert-to-fabric-btn')).toBeVisible();
     await expect(page.getByTestId('enable-hybrid-btn')).toBeVisible();
     await page.getByTestId('enable-hybrid-btn').click();
@@ -515,6 +516,7 @@ test.describe('A2 (IP Warning) & B6 (i18n VI/EN)', () => {
     // 2. Server Fabric hiện nút chế độ hỗn hợp (không hiện nút chuyển Fabric)
     await page.getByRole('button', { name: 'Server', exact: true }).first().click();
     await page.locator('[data-testid="server-card"][data-server-id="fabric-hybrid-ui"]').click();
+    await page.getByTestId('tab-players').click();
     await expect(page.getByTestId('enable-hybrid-btn')).toBeVisible();
     await expect(page.getByTestId('convert-to-fabric-btn')).toHaveCount(0);
 

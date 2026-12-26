@@ -37,6 +37,8 @@ export interface RemoteServerConfig {
   sshStartCmd?: string;
   sshUseSudo?: boolean;
   sshHostFingerprint?: string;
+  /** Đường dẫn java trên VPS (MCRiu tự cài vào ~/.mcriu/java/<major>) */
+  sshJavaPath?: string;
 }
 
 export interface FileAdapterEntry {

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Coffee, LayoutGrid, Loader2, MonitorDown, Power, Settings } from 'lucide-react';
+import { Coffee, LayoutGrid, Loader2, MonitorDown, Power, Settings, X } from 'lucide-react';
 import logoUrl from '../assets/logo.png';
 import { ipc, onUpdateState, type UpdateState } from '../api/client';
 import { useT } from '../i18n';
@@ -120,6 +120,7 @@ export function Layout({ activeNav, onNavigate, onOpenJava, children }: LayoutPr
   const t = useT();
   const [showQuit, setShowQuit] = useState(false);
   const [hasUpdate, setHasUpdate] = useState(false);
+  const [trayTipHidden, setTrayTipHidden] = useState(() => localStorage.getItem('mcriu.trayTipHidden') === '1');
 
   useEffect(() => {
     const apply = (s: UpdateState) => {
@@ -159,12 +160,25 @@ export function Layout({ activeNav, onNavigate, onOpenJava, children }: LayoutPr
         </nav>
 
         <div className="mt-auto space-y-2 p-4">
-          <div className="flex gap-3 rounded-xl border border-white/[0.06] bg-white/[0.02] p-3.5">
-            <MonitorDown className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
-            <p className="text-xs leading-relaxed text-slate-400">
-              {t('nav.trayTip')}
-            </p>
-          </div>
+          {!trayTipHidden && (
+            <div className="relative flex gap-3 rounded-xl border border-white/[0.06] bg-white/[0.02] p-3.5 pr-7" data-testid="tray-tip">
+              <MonitorDown className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
+              <p className="text-xs leading-relaxed text-slate-400">
+                {t('nav.trayTip')}
+              </p>
+              <button
+                type="button"
+                title={t('nav.hideTip')}
+                onClick={() => {
+                  localStorage.setItem('mcriu.trayTipHidden', '1');
+                  setTrayTipHidden(true);
+                }}
+                className="absolute right-1.5 top-1.5 rounded-md p-1 text-slate-500 hover:bg-white/[0.06] hover:text-slate-200"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            </div>
+          )}
           <button
             onClick={() => setShowQuit(true)}
             className="group flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium text-slate-400 hover:bg-rose-500/10 hover:text-rose-300"
@@ -202,7 +216,7 @@ export function Layout({ activeNav, onNavigate, onOpenJava, children }: LayoutPr
           </div>
         </header>
 
-        <main className="mx-auto w-full max-w-7xl flex-1 animate-fade-in px-5 py-7 sm:px-8">{children}</main>
+        <main className="mx-auto w-full max-w-[1800px] flex-1 animate-fade-in px-5 py-6 sm:px-6 lg:px-8">{children}</main>
       </div>
     </div>
   );

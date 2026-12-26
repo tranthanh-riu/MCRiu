@@ -86,7 +86,23 @@ export class PlayitApiError extends Error {
 let rateLimitedUntil = 0;
 const RATE_MSG = 'playit.gg đang giới hạn yêu cầu, thử lại sau ít phút.';
 
+/** Gọi API playit.gg, ghi lỗi (và các thao tác tạo/xoá) vào log app để chẩn đoán */
 async function api<T>(apiPath: string, body: unknown, secret?: string | null): Promise<T> {
+  const skippedForRate = Date.now() < rateLimitedUntil;
+  try {
+    const data = await apiRaw<T>(apiPath, body, secret);
+    if (/\/tunnels\/(create|delete)|\/claim\/exchange/.test(apiPath)) console.log(`[playit api] ${apiPath} OK`);
+    return data;
+  } catch (err) {
+    if (!skippedForRate) {
+      const kind = err instanceof PlayitApiError ? err.kind : 'unknown';
+      console.warn(`[playit api] ${apiPath} lỗi (${kind}): ${(err as Error).message}`);
+    }
+    throw err;
+  }
+}
+
+async function apiRaw<T>(apiPath: string, body: unknown, secret?: string | null): Promise<T> {
   if (Date.now() < rateLimitedUntil) throw new PlayitApiError('rate', RATE_MSG);
   const headers: Record<string, string> = { 'Content-Type': 'application/json', Accept: 'application/json' };
   if (secret) headers.Authorization = `Agent-Key ${secret.trim()}`;
@@ -347,12 +363,17 @@ export function _resetPlayitStateForTest(): void {
   ensureInFlight = 0;
   recentlyCreated.clear();
   lastError = null;
+  processError = null;
   claim = null;
   rateLimitedUntil = 0;
   ensureByServer.clear();
   WARMUP_RETRY_MS = 10_000;
   AFTER_LINK_WARMUP_MS = 30_000;
   warmupCount = 0;
+  lastAutoEnsure.clear();
+  AUTO_ENSURE_GAP_MS = 60_000;
+  serverOnOverrideForTest = null;
+  tunnelProblems.clear();
 }
 
 /** Chỉ dùng cho test: rút ngắn thời gian chờ giữa các lần thử lại */
@@ -485,6 +506,8 @@ export async function cleanupOrphanTunnels(existingRun?: AgentRunData, force = f
 // ---------- đường hầm ----------
 
 let lastError: string | null = null;
+/** Lỗi của tiến trình playit.exe (tách riêng để chạy lại playit.exe không xoá mất lỗi tạo đường hầm) */
+let processError: string | null = null;
 let cachedRun: { at: number; data: AgentRunData } | null = null;
 
 async function getRunData(secret: string, maxAgeMs = 4000): Promise<AgentRunData> {
@@ -524,6 +547,29 @@ async function createTunnel(body: Record<string, unknown>, secret: string): Prom
     warmupCount--;
     syncProcess();
   }
+}
+
+/**
+ * Lỗi tạo đường hầm mà người dùng phải tự xử lý trên playit.gg:
+ * limit = tài khoản miễn phí đã dùng hết chỗ (playit trả RequiresPlayitPremium), verify-email = chưa xác minh email.
+ */
+export type TunnelProblem = 'limit' | 'verify-email';
+const tunnelProblems = new Map<string, TunnelProblem>();
+
+function toFriendlyCreateError(serverId: string, err: unknown): Error {
+  const msg = (err as Error).message ?? String(err);
+  if (/RequiresPlayitPremium|Premium/i.test(msg)) {
+    tunnelProblems.set(serverId, 'limit');
+    return new PlayitApiError(
+      'fail',
+      'Tài khoản playit miễn phí đã dùng hết chỗ cho đường hầm. Vào trang đường hầm trên playit.gg, xoá các đường hầm cũ không dùng (kể cả của agent/máy cũ) rồi bấm Thử lại.'
+    );
+  }
+  if (/RequiresVerifiedAccount/i.test(msg)) {
+    tunnelProblems.set(serverId, 'verify-email');
+    return new PlayitApiError('fail', 'playit.gg yêu cầu xác minh email tài khoản. Mở playit.gg, xác minh email rồi bấm Thử lại.');
+  }
+  return err instanceof Error ? err : new Error(msg);
 }
 
 /** Mỗi server chỉ một lượt tạo đường hầm cùng lúc (bật server phát 2 sự kiện + bấm công tắc) */
@@ -571,7 +617,10 @@ async function ensureTunnelOnce(serverId: string): Promise<void> {
         alloc: null,
         firewall_id: null,
         proxy_protocol: null,
-      }, secret);
+      }, secret).catch((err) => {
+        throw toFriendlyCreateError(serverId, err);
+      });
+    tunnelProblems.delete(serverId);
     recentlyCreated.set(created.id, Date.now());
     const latestPrefs = readPrefs();
     latestPrefs[serverId] = { ...(latestPrefs[serverId] ?? pref), enabled: true, tunnelId: created.id, localPort: port };
@@ -697,12 +746,32 @@ let WARMUP_RETRY_MS = 10_000;
 
 function pushLog(chunk: Buffer): void {
   for (const line of chunk.toString('utf8').split(/\r?\n/)) {
-    if (line.trim()) childLog.push(line.slice(0, 400));
+    if (line.trim()) {
+      childLog.push(line.slice(0, 400));
+      console.log(`[playit.exe] ${line.replace(/\x1b\[[0-9;]*m/g, '').slice(0, 400)}`);
+    }
   }
   if (childLog.length > 200) childLog = childLog.slice(-200);
 }
 
+let serverOnOverrideForTest: ((serverId: string) => boolean) | null = null;
+/** Chỉ dùng cho test: giả lập server đang chạy */
+export function _setServerOnForTest(fn: ((serverId: string) => boolean) | null): void {
+  serverOnOverrideForTest = fn;
+}
+
+/** Log gần đây của playit.exe, che các chuỗi dài giống khoá bí mật */
+function recentAgentLog(): string[] {
+  return childLog.slice(-5).map((l) =>
+    l
+      .replace(/\x1b\[[0-9;]*m/g, '')
+      .replace(/[A-Fa-f0-9]{32,}/g, '***')
+      .slice(0, 200)
+  );
+}
+
 function isServerOn(serverId: string): boolean {
+  if (serverOnOverrideForTest) return serverOnOverrideForTest(serverId);
   const s = getServer(serverId) as { status?: string } | null;
   return !!s && ['starting', 'running', 'online'].includes(String(s.status));
 }
@@ -721,11 +790,10 @@ export function syncProcess(): void {
 
 function startProcess(): void {
   if (!binaryPath || !fs.existsSync(binaryPath)) {
-    lastError = 'Không tìm thấy playit.exe trong thư mục cài đặt. Hãy cài lại MCRiu.';
+    processError = 'Không tìm thấy playit.exe trong thư mục cài đặt. Hãy cài lại MCRiu.';
     return;
   }
-  lastError = null;
-  childLog = [];
+  processError = null;
   stoppingChild = false;
   const p = spawn(binaryPath, ['-s'], {
     windowsHide: true,
@@ -736,13 +804,13 @@ function startProcess(): void {
   p.stdout?.on('data', pushLog);
   p.stderr?.on('data', pushLog);
   p.on('error', (err) => {
-    lastError = `Không chạy được playit: ${err.message}`;
+    processError = `Không chạy được playit: ${err.message}`;
   });
   p.on('exit', (code) => {
     if (child === p) child = null;
     if (!stoppingChild) {
       const tail = childLog.slice(-3).join(' | ');
-      lastError = `playit đã dừng (mã ${code ?? '?'})${tail ? `: ${tail}` : ''}`;
+      processError = `playit đã dừng (mã ${code ?? '?'})${tail ? `: ${tail}` : ''}`;
       // Thử chạy lại sau 5 giây nếu vẫn cần
       setTimeout(() => {
         if (!child && wantProcess()) startProcess();
@@ -762,6 +830,46 @@ function stopProcess(): void {
   } catch {
     // ignore
   }
+}
+
+/** Thông tin cho báo cáo chẩn đoán (không chứa khoá bí mật) */
+export async function getPlayitDiagnostics(): Promise<{ summary: Record<string, unknown>; agentLog: string[] }> {
+  const secret = readSecret();
+  const summary: Record<string, unknown> = {
+    bundled: !!binaryPath && fs.existsSync(binaryPath),
+    linked: !!secret,
+    ownedByPanel: fs.existsSync(path.join(configDir(), OWNED_MARKER)),
+    agentVersion: PLAYIT_AGENT_VERSION,
+    agentRunning: !!child,
+    warmupCount,
+    claimState: claim?.state ?? null,
+    rateLimitedForSec: Math.max(0, Math.round((rateLimitedUntil - Date.now()) / 1000)),
+    lastError,
+    processError,
+    tunnelProblems: Object.fromEntries(tunnelProblems),
+    prefs: readPrefs(),
+    pendingDeletes: readPendingDeletes(),
+  };
+  if (secret && Date.now() >= rateLimitedUntil) {
+    try {
+      const run = await getRunData(secret, 10_000);
+      summary.agent = {
+        agent_id: run.agent_id,
+        account_status: run.account_status,
+        tunnels: run.tunnels.map((t) => ({
+          id: t.id,
+          name: t.name,
+          address: `${t.custom_domain || t.assigned_domain}:${t.port.from}`,
+          local_port: t.local_port,
+          disabled: !!t.disabled,
+        })),
+        pending: run.pending,
+      };
+    } catch (err) {
+      summary.agentError = (err as Error).message;
+    }
+  }
+  return { summary, agentLog: childLog.slice(-60) };
 }
 
 /** Gọi khi thoát app */
@@ -796,6 +904,38 @@ export interface PlayitServerStatus {
     problem: VoiceProblem | null;
   } | null;
   error: string | null;
+  /** Vài dòng log cuối của playit.exe (để chẩn đoán khi chờ địa chỉ quá lâu) */
+  agentLog: string[];
+  /** Lỗi người dùng phải tự xử lý trên playit.gg (hết chỗ / chưa xác minh email) */
+  problem: TunnelProblem | null;
+}
+
+/**
+ * Server đang chạy, đã bật "mở cho bạn bè" mà chưa có đường hầm (lần tạo trước lỗi, vd. bị giới hạn yêu cầu):
+ * tự thử tạo lại, tối đa mỗi phút một lần, để giao diện không quay "đang chuẩn bị" mãi.
+ */
+const lastAutoEnsure = new Map<string, number>();
+let AUTO_ENSURE_GAP_MS = 60_000;
+function autoRetryEnsure(serverId: string, serverRunning: boolean, tunnelId: string | undefined): void {
+  if (!serverRunning || ensureByServer.has(serverId) || Date.now() < rateLimitedUntil) return;
+  if (tunnelProblems.has(serverId)) return;
+  if (tunnelId && cachedRun) {
+    const ids = [...cachedRun.data.tunnels, ...cachedRun.data.pending].map((t) => t.id);
+    if (ids.includes(tunnelId)) return;
+  } else if (tunnelId) {
+    return;
+  }
+  const last = lastAutoEnsure.get(serverId) ?? 0;
+  if (Date.now() - last < AUTO_ENSURE_GAP_MS) return;
+  lastAutoEnsure.set(serverId, Date.now());
+  void ensureTunnel(serverId)
+    .then(() => {
+      lastError = null;
+    })
+    .catch((err) => {
+      lastError = `Không tạo được đường hầm: ${(err as Error).message}`;
+    })
+    .finally(syncProcess);
 }
 
 export async function getStatus(serverId: string): Promise<PlayitServerStatus> {
@@ -812,7 +952,9 @@ export async function getStatus(serverId: string): Promise<PlayitServerStatus> {
     accountStatus: null,
     tunnel: null,
     voice: null,
-    error: lastError,
+    error: lastError ?? processError,
+    agentLog: recentAgentLog(),
+    problem: tunnelProblems.get(serverId) ?? null,
   };
   const vInfo = voiceInfoFor(serverId);
   if (vInfo?.installed) {
@@ -824,9 +966,11 @@ export async function getStatus(serverId: string): Promise<PlayitServerStatus> {
       problem: voiceProblems.get(serverId) ?? null,
     };
   }
+  if (secret && pref?.enabled) autoRetryEnsure(serverId, status.serverRunning, pref.tunnelId);
   if (!secret || !pref?.tunnelId) return status;
   try {
-    const run = await getRunData(secret);
+    // Giao diện hỏi vài giây một lần: dùng lại kết quả 10 giây để không bị playit.gg giới hạn yêu cầu
+    const run = await getRunData(secret, 10_000);
     status.accountStatus = run.account_status;
     void cleanupOrphanTunnels(run);
     const t = run.tunnels.find((x) => x.id === pref.tunnelId);
@@ -873,7 +1017,10 @@ export async function setEnabled(serverId: string, enabled: boolean): Promise<Pl
   prefs[serverId] = { ...(prefs[serverId] ?? {}), enabled };
   writePrefs(prefs);
   lastError = null;
-  if (!enabled) clearVoiceHost(serverId);
+  if (!enabled) {
+    clearVoiceHost(serverId);
+    tunnelProblems.delete(serverId);
+  }
   if (enabled && readSecret()) {
     try {
       await ensureTunnel(serverId);
@@ -916,6 +1063,7 @@ export async function unlink(): Promise<void> {
   for (const k of Object.keys(prefs)) prefs[k] = { enabled: prefs[k].enabled };
   writePrefs(prefs);
   writePendingDeletes([]);
+  tunnelProblems.clear();
   cachedRun = null;
   claim = null;
 }

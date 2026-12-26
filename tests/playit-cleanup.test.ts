@@ -7,7 +7,9 @@ import { setDataDir } from '../backend/src/config.js';
 import { getSetting, readStore, setSetting, writeStore } from '../backend/src/db/store.js';
 import {
   _resetPlayitStateForTest,
+  _setServerOnForTest,
   _setWarmupRetryMsForTest,
+  getStatus,
   cleanupOrphanTunnels,
   onServerDeleted,
   OWNED_MARKER,
@@ -586,6 +588,80 @@ test('playit: nhiều lượt bật cùng lúc cho một server chỉ tạo đư
     await Promise.all([setEnabled('srv-dup', true), setEnabled('srv-dup', true), setEnabled('srv-dup', true)]);
     assert.equal(creates, 1);
   } finally {
+    globalThis.fetch = origFetch;
+    env.cleanup();
+  }
+});
+
+test('playit: server đang chạy mà chưa có đường hầm (lần trước lỗi) thì getStatus tự tạo lại, tối đa mỗi phút một lần', async () => {
+  const env = setupEnv();
+  const origFetch = globalThis.fetch;
+  try {
+    seedOneServer('srv-retry');
+    setSetting('playit.servers', JSON.stringify({ 'srv-retry': { enabled: true } }));
+    let creates = 0;
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith('/agents/rundata')) return makeJsonResponse(RUNDATA_OK);
+      if (url.endsWith('/tunnels/create')) {
+        creates++;
+        return makeJsonResponse({ status: 'success', data: { id: 'tun-auto' } });
+      }
+      return makeJsonResponse({ status: 'success', data: null });
+    }) as typeof fetch;
+
+    // Server tắt: không tự tạo
+    _setServerOnForTest(() => false);
+    await getStatus('srv-retry');
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(creates, 0);
+
+    // Server bật: tự tạo một lần, gọi getStatus liên tục cũng không tạo thêm
+    _setServerOnForTest(() => true);
+    await getStatus('srv-retry');
+    await new Promise((r) => setTimeout(r, 30));
+    await getStatus('srv-retry');
+    await getStatus('srv-retry');
+    assert.equal(creates, 1);
+    const prefs = JSON.parse(getSetting('playit.servers', '{}'));
+    assert.equal(prefs['srv-retry'].tunnelId, 'tun-auto');
+  } finally {
+    _setServerOnForTest(null);
+    globalThis.fetch = origFetch;
+    env.cleanup();
+  }
+});
+
+test('playit: tài khoản hết chỗ (RequiresPlayitPremium) → báo dễ hiểu, problem=limit, không tự thử lại liên tục', async () => {
+  const env = setupEnv();
+  const origFetch = globalThis.fetch;
+  try {
+    seedOneServer('srv-full');
+    let creates = 0;
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith('/agents/rundata')) return makeJsonResponse(RUNDATA_OK);
+      if (url.endsWith('/tunnels/create')) {
+        creates++;
+        return makeJsonResponse({ status: 'fail', data: 'RequiresPlayitPremium' });
+      }
+      return makeJsonResponse({ status: 'success', data: null });
+    }) as typeof fetch;
+
+    _setServerOnForTest(() => true);
+    const st = await setEnabled('srv-full', true);
+    assert.equal(st.problem, 'limit');
+    assert.match(String(st.error), /hết chỗ/);
+    assert.equal(creates, 1);
+    await getStatus('srv-full');
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(creates, 1, 'không tự tạo lại khi người dùng cần xoá bớt đường hầm');
+
+    // Tắt rồi bật lại (Thử lại) thì xoá cờ lỗi
+    const off = await setEnabled('srv-full', false);
+    assert.equal(off.problem, null);
+  } finally {
+    _setServerOnForTest(null);
     globalThis.fetch = origFetch;
     env.cleanup();
   }

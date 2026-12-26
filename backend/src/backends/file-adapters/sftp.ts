@@ -3,6 +3,7 @@ import path from 'node:path';
 import { Writable } from 'node:stream';
 import type SftpClient from 'ssh2-sftp-client';
 import { safeRemotePosixPath } from './remote-path.js';
+import { fingerprintOf } from '../ssh-connection.js';
 import type { FileAdapter, FileAdapterEntry, FileAdapterStat } from '../types.js';
 
 export interface SftpConfig {
@@ -13,6 +14,8 @@ export interface SftpConfig {
   privateKey?: string;
   passphrase?: string;
   remoteDir: string;
+  /** Dấu vân tay VPS đã lưu (SHA256:...), có thì bắt buộc khớp */
+  expectedFingerprint?: string;
 }
 
 export class SftpFileAdapter implements FileAdapter {
@@ -42,7 +45,10 @@ export class SftpFileAdapter implements FileAdapter {
         privateKey: this.cfg.privateKey,
         passphrase: this.cfg.passphrase,
         readyTimeout: 10000,
-      });
+        ...(this.cfg.expectedFingerprint
+          ? { hostVerifier: (key: Buffer) => fingerprintOf(key) === this.cfg.expectedFingerprint }
+          : {}),
+      } as Parameters<SftpClient['connect']>[0]);
       sftp.on('end', () => {
         if (this.client === sftp) this.client = null;
       });

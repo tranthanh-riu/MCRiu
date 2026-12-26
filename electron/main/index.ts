@@ -18,6 +18,7 @@ import {
 import { initAllBackupSchedules } from '../../backend/src/services/backup-service.js';
 import { initPlayit, setPlayitBinaryPath, shutdownPlayit } from '../../backend/src/services/playit-service.js';
 import { registerIpcHandlers } from './ipc.js';
+import { initFileLog } from '../../backend/src/services/diagnostics.js';
 import { initDiscordNotifier } from '../../backend/src/services/discord-notifier.js';
 
 let mainWindow: BrowserWindow | null = null;
@@ -52,6 +53,7 @@ if (!gotLock) {
 
 // Initialize dataDir early (before app.whenReady) so we can read hardware_acceleration setting
 setDataDir(resolvedDataDir);
+initFileLog();
 if (getSetting('hardware_acceleration', 'false') !== 'true') {
   app.disableHardwareAcceleration();
   // Không cần SwiftShader (WebGL phần mềm) — app không dùng WebGL; bớt ~20 MB ở tiến trình GPU.

@@ -21,6 +21,7 @@ export interface McApiBridge {
   ) => Promise<{ ok: boolean; data?: T; error?: string; code?: string; requiredJava?: number }>;
   onServerEvent: (cb: (payload: { serverId: string; event: WsEvent }) => void) => () => void;
   onImportProgress: (cb: (payload: { percent: number; message: string }) => void) => () => void;
+  onSshProgress: (cb: (message: string) => void) => () => void;
   onFileUploadProgress: (
     cb: (payload: { serverId: string; percent: number; currentFile: string; copiedFiles: number; totalFiles: number }) => void
   ) => () => void;
@@ -84,6 +85,10 @@ export async function ipc<T>(channel: string, ...args: unknown[]): Promise<T> {
 
 export function onServerEvent(cb: (payload: { serverId: string; event: WsEvent }) => void): () => void {
   return window.mcApi.onServerEvent(cb);
+}
+
+export function onSshProgress(cb: (message: string) => void): () => void {
+  return window.mcApi.onSshProgress(cb);
 }
 
 export function onImportProgress(cb: (payload: { percent: number; message: string }) => void): () => void {

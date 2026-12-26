@@ -4,8 +4,14 @@ import {
   AlertTriangle,
   ArrowLeft,
   ChevronDown,
+  ChevronRight,
   ChevronUp,
   Cpu,
+  FolderOpen,
+  Globe,
+  Rocket,
+  SlidersHorizontal,
+  Terminal,
   HardDrive,
   Info,
   Loader2,
@@ -104,6 +110,18 @@ export function ServerDetailPage({ serverId, onBack, onDeleted, onOpenJavaManage
   const [deleteFilesChecked, setDeleteFilesChecked] = useState(false);
   const [actionBusy, setActionBusy] = useState(false);
   const [activeTab, setActiveTab] = useState<'console' | 'addons' | 'worlds' | 'players' | 'properties' | 'files' | 'settings'>('console');
+  // Số mod/plugin đã cài để hiện trên tab (cập nhật khi đổi tab)
+  const [addonCount, setAddonCount] = useState<number | null>(null);
+  useEffect(() => {
+    let alive = true;
+    if (!server || (server.kind && server.kind !== 'local')) return;
+    ipc<{ addons: unknown[] }>('addons:list', serverId)
+      .then((d) => alive && setAddonCount(d.addons.length))
+      .catch(() => alive && setAddonCount(null));
+    return () => {
+      alive = false;
+    };
+  }, [serverId, activeTab, server?.kind, !!server]);
 
   // Edit settings state
   const [editName, setEditName] = useState('');
@@ -509,6 +527,27 @@ export function ServerDetailPage({ serverId, onBack, onDeleted, onOpenJavaManage
 
   return (
     <div className="space-y-5">
+      {/* Đường dẫn: Server / tên / tab */}
+      <nav className="-mb-2 flex items-center gap-1 text-xs text-slate-500" data-testid="breadcrumb">
+        <button type="button" onClick={onBack} className="hover:text-slate-200">
+          {t('nav.servers')}
+        </button>
+        <ChevronRight className="h-3 w-3" />
+        <span className="max-w-[240px] truncate text-slate-400">{server.name}</span>
+        <ChevronRight className="h-3 w-3" />
+        <span className="text-slate-300">{
+          {
+            console: t('server.tabConsole'),
+            addons: server.type === 'paper' || server.type === 'purpur' ? 'Plugin' : 'Mod',
+            worlds: t('server.tabWorlds'),
+            players: t('server.tabPlayers'),
+            properties: t('server.tabProperties'),
+            files: t('server.tabFiles'),
+            settings: t('server.tabSettings'),
+          }[activeTab]
+        }</span>
+      </nav>
+
       {/* Top header */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-center gap-3">
@@ -539,50 +578,85 @@ export function ServerDetailPage({ serverId, onBack, onDeleted, onOpenJavaManage
           </div>
         </div>
 
-        {/* Control Buttons */}
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            onClick={() => runAction('start')}
-            disabled={actionBusy || isActive || status === 'installing' || caps.power !== 'full'}
-            title={caps.power !== 'full' ? noFullPowerTip : t('dash.startTip')}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-sm font-semibold text-white hover:bg-emerald-500 disabled:cursor-not-allowed disabled:opacity-40"
-          >
-            <Play className="h-4 w-4" /> Start
-          </button>
-          <button
-            onClick={() => runAction('stop')}
-            disabled={actionBusy || !isActive || status === 'stopping' || !caps.power}
-            title={
-              !caps.power
+        {/* Nút chính lớn 2 dòng: Bật / Tắt server, bên dưới là Khởi động lại · Buộc tắt */}
+        <div className="flex flex-col items-stretch gap-1.5">
+          {(() => {
+            const typeLabel = server.type.charAt(0).toUpperCase() + server.type.slice(1);
+            const ramGb = (server.maxRamMb / 1024).toFixed(server.maxRamMb % 1024 === 0 ? 0 : 1);
+            const busyState = status === 'starting' || status === 'stopping' || status === 'installing';
+            const running = status === 'running';
+            const label = status === 'starting'
+              ? t('server.bigStarting')
+              : status === 'stopping'
+              ? t('server.bigStopping')
+              : running
+              ? t('server.bigStop')
+              : t('server.bigStart');
+            const sub = running
+              ? t('server.bigRunningSub', { n: String(metrics.onlinePlayers) })
+              : `${typeLabel} ${server.mcVersion} · ${ramGb} GB RAM`;
+            const disabled = actionBusy || busyState || (running ? !caps.power : caps.power !== 'full');
+            const tip = running
+              ? !caps.power
                 ? noFullPowerTip
                 : caps.power === 'stop-only'
                 ? t('server.stopRconTip')
                 : t('server.stopTip')
-            }
-            className="inline-flex items-center gap-1.5 rounded-xl bg-amber-600 px-3.5 py-2 text-sm font-semibold text-white hover:bg-amber-500 disabled:cursor-not-allowed disabled:opacity-40"
-          >
-            <Square className="h-4 w-4" /> Stop
-          </button>
-          <button
-            onClick={() => runAction('restart')}
-            disabled={actionBusy || status === 'installing' || caps.power !== 'full'}
-            title={caps.power !== 'full' ? noFullPowerTip : t('server.restartTip')}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800 px-3.5 py-2 text-sm font-semibold text-slate-100 hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-40"
-          >
-            <RotateCw className="h-4 w-4" /> Restart
-          </button>
-          <button
-            onClick={async () => {
-              if (await confirm(t('server.killConfirm'))) {
-                runAction('kill');
-              }
-            }}
-            disabled={actionBusy || !isActive || caps.power !== 'full'}
-            title={caps.power !== 'full' ? noFullPowerTip : t('server.killTip')}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-rose-500/40 bg-rose-500/15 px-3.5 py-2 text-sm font-semibold text-rose-300 hover:bg-rose-500/25 disabled:cursor-not-allowed disabled:opacity-40"
-          >
-            <Skull className="h-4 w-4" /> Kill
-          </button>
+              : caps.power !== 'full'
+              ? noFullPowerTip
+              : t('dash.startTip');
+            return (
+              <button
+                data-testid="big-power-btn"
+                onClick={() => runAction(running ? 'stop' : 'start')}
+                disabled={disabled}
+                title={tip}
+                className={`group flex min-w-[220px] flex-col items-center rounded-2xl px-6 py-2.5 shadow-lg transition disabled:cursor-not-allowed ${
+                  running
+                    ? 'border border-rose-500/40 bg-rose-500/15 text-rose-200 hover:bg-rose-500/25 disabled:opacity-60'
+                    : busyState
+                    ? 'border border-amber-500/30 bg-amber-500/10 text-amber-200'
+                    : 'bg-emerald-500 text-emerald-950 shadow-emerald-500/25 hover:bg-emerald-400 disabled:opacity-40'
+                }`}
+              >
+                <span className="inline-flex items-center gap-2 text-base font-extrabold uppercase tracking-wide">
+                  {busyState || actionBusy ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : running ? (
+                    <Square className="h-4 w-4" fill="currentColor" />
+                  ) : (
+                    <Play className="h-4 w-4" fill="currentColor" />
+                  )}
+                  {label}
+                </span>
+                <span className={`mt-0.5 text-[11px] font-medium ${running ? 'text-rose-300/80' : busyState ? 'text-amber-300/80' : 'text-emerald-950/70'}`}>
+                  {sub}
+                </span>
+              </button>
+            );
+          })()}
+          <div className="grid grid-cols-2 gap-1.5 text-xs">
+            <button
+              onClick={() => runAction('restart')}
+              disabled={actionBusy || status === 'installing' || caps.power !== 'full'}
+              title={caps.power !== 'full' ? noFullPowerTip : t('server.restartTip')}
+              className="inline-flex h-8 items-center justify-center gap-1.5 rounded-lg border border-white/[0.06] bg-white/[0.02] font-medium text-slate-300 hover:bg-white/[0.06] hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              <RotateCw className="h-3.5 w-3.5" /> {t('server.btnRestart')}
+            </button>
+            <button
+              onClick={async () => {
+                if (await confirm(t('server.killConfirm'))) {
+                  runAction('kill');
+                }
+              }}
+              disabled={actionBusy || !isActive || caps.power !== 'full'}
+              title={caps.power !== 'full' ? noFullPowerTip : t('server.killTip')}
+              className="inline-flex h-8 items-center justify-center gap-1.5 rounded-lg border border-rose-500/20 bg-rose-500/[0.04] font-medium text-rose-300 hover:bg-rose-500/10 disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              <Skull className="h-3.5 w-3.5" /> {t('server.btnKill')}
+            </button>
+          </div>
         </div>
       </div>
 
@@ -900,8 +974,53 @@ export function ServerDetailPage({ serverId, onBack, onDeleted, onOpenJavaManage
         />
       )}
 
-      {/* Nâng cấp Vanilla -> Fabric & Chế độ hỗn hợp (chỉ server trên máy) */}
+      {/* Tabs: có icon + số đếm */}
+      <div className="flex flex-wrap items-center gap-1 border-b border-slate-800">
+        {(
+          [
+            ['console', t('server.tabConsole'), Terminal, null],
+            [
+              'addons',
+              server.type === 'paper' || server.type === 'purpur' ? 'Plugin' : 'Mod',
+              Package,
+              addonCount !== null && addonCount > 0 ? String(addonCount) : null,
+            ],
+            ['worlds', t('server.tabWorlds'), Globe, null],
+            [
+              'players',
+              t('server.tabPlayers'),
+              Users,
+              status === 'running' && metrics.onlinePlayers > 0 ? t('server.tabOnline', { n: String(metrics.onlinePlayers) }) : null,
+            ],
+            ['properties', t('server.tabProperties'), SlidersHorizontal, null],
+            ['files', t('server.tabFiles'), FolderOpen, null],
+            ['settings', t('server.tabSettings'), Rocket, null],
+          ] as const
+        ).map(([id, label, Icon, count]) => (
+          <button
+            key={id}
+            data-testid={`tab-${id}`}
+            onClick={() => setActiveTab(id)}
+            className={`inline-flex items-center gap-1.5 border-b-2 px-3.5 py-2.5 text-sm font-medium transition ${
+              activeTab === id
+                ? 'border-emerald-500 text-emerald-400'
+                : 'border-transparent text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <Icon className="h-4 w-4" />
+            {label}
+            {count && (
+              <span className={`text-xs font-normal ${id === 'players' ? 'text-emerald-400' : 'text-slate-500'}`}>
+                ({count})
+              </span>
+            )}
+          </button>
+        ))}
+      </div>
+
+      {/* Nâng cấp Vanilla -> Fabric & Chế độ hỗn hợp: hiện ở tab Người chơi / Mod cho trang gọn */}
       {!isRemote &&
+        (activeTab === 'players' || activeTab === 'addons') &&
         (server.type === 'vanilla' ||
           ((server.type === 'paper' || server.type === 'purpur' || server.type === 'fabric') &&
             !(hybridActive))) && (
@@ -953,34 +1072,6 @@ export function ServerDetailPage({ serverId, onBack, onDeleted, onOpenJavaManage
           )}
         </div>
       )}
-
-      {/* Tabs */}
-      <div className="flex flex-wrap items-center gap-1 border-b border-slate-800">
-        {(
-          [
-            ['console', t('server.tabConsole')],
-            ['addons', server.type === 'paper' || server.type === 'purpur' ? 'Plugin' : 'Mod'],
-            ['worlds', t('server.tabWorlds')],
-            ['players', t('server.tabPlayers')],
-            ['properties', 'server.properties'],
-            ['files', t('server.tabFiles')],
-            ['settings', t('server.tabSettings')],
-          ] as const
-        ).map(([id, label]) => (
-          <button
-            key={id}
-            data-testid={`tab-${id}`}
-            onClick={() => setActiveTab(id)}
-            className={`border-b-2 px-3.5 py-2.5 text-sm font-medium transition ${
-              activeTab === id
-                ? 'border-emerald-500 text-emerald-400'
-                : 'border-transparent text-slate-400 hover:text-slate-200'
-            }`}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
 
       {activeTab === 'console' ? (
         <ConsoleView

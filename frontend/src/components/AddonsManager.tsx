@@ -4,6 +4,7 @@ import {
   ArrowUpCircle,
   CheckCircle2,
   Download,
+  Eye,
   FileJson,
   FolderUp,
   GripVertical,
@@ -11,6 +12,7 @@ import {
   LayoutGrid,
   Link2,
   List,
+  Loader2,
   Package,
   Plus,
   RefreshCw,
@@ -149,6 +151,18 @@ const CATEGORIES: Array<{ id: string; labelKey: MessageKey }> = [
   { id: 'social', labelKey: 'addons.catSocial' },
 ];
 
+function timeAgo(iso: string, lang: string): string {
+  const ms = Date.now() - new Date(iso).getTime();
+  if (!Number.isFinite(ms)) return '';
+  const rtf = new Intl.RelativeTimeFormat(lang === 'vi' ? 'vi' : 'en', { numeric: 'auto' });
+  const day = 86_400_000;
+  if (ms < 3_600_000) return rtf.format(-Math.max(1, Math.round(ms / 60_000)), 'minute');
+  if (ms < day) return rtf.format(-Math.round(ms / 3_600_000), 'hour');
+  if (ms < 30 * day) return rtf.format(-Math.round(ms / day), 'day');
+  if (ms < 365 * day) return rtf.format(-Math.round(ms / (30 * day)), 'month');
+  return rtf.format(-Math.round(ms / (365 * day)), 'year');
+}
+
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
@@ -272,8 +286,11 @@ export function AddonsManager({
     }
   };
 
+  // Gõ nhanh thì chỉ lấy kết quả của lần tìm mới nhất
+  const searchSeq = useRef(0);
   const runSearch = async (queryOverride?: string) => {
     if (isVanilla) return;
+    const seq = ++searchSeq.current;
     setSearching(true);
     try {
       const data = await ipc<{ items: SearchResultItem[]; curseforgeEnabled: boolean }>('addons:search', server.id, {
@@ -283,12 +300,14 @@ export function AddonsManager({
         sort: searchSort,
         limit: 18,
       });
+      if (seq !== searchSeq.current) return;
       setSearchResults(data.items);
       setCurseforgeEnabled(data.curseforgeEnabled);
     } catch (err) {
+      if (seq !== searchSeq.current) return;
       setError(err instanceof Error ? err.message : String(err));
     } finally {
-      setSearching(false);
+      if (seq === searchSeq.current) setSearching(false);
     }
   };
 
@@ -310,6 +329,28 @@ export function AddonsManager({
       runSearch();
     }
   }, [subTab]);
+
+  // Gõ tới đâu tìm tới đó: dừng gõ 0,5 giây là tự tìm
+  const queryReady = useRef(false);
+  useEffect(() => {
+    if (!queryReady.current) {
+      queryReady.current = true;
+      return;
+    }
+    if (subTab !== 'browse') return;
+    const id = setTimeout(() => void runSearch(), 500);
+    return () => clearTimeout(id);
+  }, [searchQuery]);
+
+  // Đổi nguồn / thể loại / sắp xếp thì tìm lại ngay (không cần bấm Tìm)
+  const filtersReady = useRef(false);
+  useEffect(() => {
+    if (!filtersReady.current) {
+      filtersReady.current = true;
+      return;
+    }
+    if (subTab === 'browse') void runSearch();
+  }, [searchSource, searchCategory, searchSort]);
 
   // Global Ctrl+V paste link listener
   useEffect(() => {
@@ -1389,45 +1430,28 @@ export function AddonsManager({
 
       {/* ==================== TAB 2: BROWSE / SEARCH ==================== */}
       {subTab === 'browse' && (
-        <div className="space-y-4">
-          <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-slate-800 bg-slate-900/60 p-3.5">
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              onKeyDown={(e) => e.key === 'Enter' && runSearch()}
-              placeholder={t('addons.searchPlaceholder', {
-                kind: kindLabel.toLowerCase(),
-                type: server.type.toUpperCase(),
-                mc: server.mcVersion,
-              })}
-              className="min-w-[220px] flex-1 rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2 text-sm text-white outline-none focus:border-emerald-500"
-            />
-            <select
-              value={searchSource}
-              onChange={(e) => setSearchSource(e.target.value as typeof searchSource)}
-              className="rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
-            >
-              <option value="all">{t('addons.allSources')}</option>
-              <option value="modrinth">Modrinth</option>
-              {kindLabel === 'Plugin' && <option value="hangar">Hangar</option>}
-              {curseforgeEnabled && <option value="curseforge">CurseForge</option>}
-            </select>
-            <select
-              value={searchCategory}
-              onChange={(e) => setSearchCategory(e.target.value)}
-              className="rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
-            >
-              {CATEGORIES.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {t(c.labelKey)}
-                </option>
-              ))}
-            </select>
+        <div className="space-y-3" data-testid="addon-browse">
+          {/* Thanh tìm: ô tìm có icon + sắp xếp */}
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative min-w-[240px] flex-1">
+              <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                onKeyDown={(e) => e.key === 'Enter' && runSearch()}
+                placeholder={t('addons.searchPlaceholder', {
+                  kind: kindLabel.toLowerCase(),
+                  type: server.type.toUpperCase(),
+                  mc: server.mcVersion,
+                })}
+                className="h-11 w-full rounded-xl border border-white/[0.06] bg-slate-900/80 pl-10 pr-3.5 text-sm text-white outline-none placeholder:text-slate-500 focus:border-emerald-500/60"
+              />
+            </div>
             <select
               value={searchSort}
               onChange={(e) => setSearchSort(e.target.value as typeof searchSort)}
-              className="rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+              className="h-11 rounded-xl border border-white/[0.06] bg-slate-900/80 px-3 text-xs font-medium text-slate-200"
             >
               <option value="downloads">{t('addons.sortDownloads')}</option>
               <option value="updated">{t('addons.sortUpdated')}</option>
@@ -1436,10 +1460,42 @@ export function AddonsManager({
             <button
               onClick={() => void runSearch()}
               disabled={searching}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-500"
+              className="inline-flex h-11 items-center gap-1.5 rounded-xl bg-emerald-500 px-4 text-sm font-semibold text-emerald-950 hover:bg-emerald-400 disabled:opacity-60"
             >
-              <Search className="h-3.5 w-3.5" /> {searching ? t('addons.searching') : t('addons.searchBtn')}
+              {searching ? <Loader2 className="h-4 w-4 animate-spin" /> : <Search className="h-4 w-4" />}
+              {searching ? t('addons.searching') : t('addons.searchBtn')}
             </button>
+          </div>
+
+          {/* Nguồn: dạng tab ngang */}
+          <div className="flex flex-wrap gap-1 rounded-xl border border-white/[0.06] bg-slate-900/60 p-1" data-testid="search-source-tabs">
+            {(
+              [
+                ['all', t('addons.allSources'), true],
+                ['modrinth', 'Modrinth', true],
+                ['hangar', 'Hangar', kindLabel === 'Plugin'],
+                ['curseforge', 'CurseForge', true],
+              ] as const
+            )
+              .filter(([, , show]) => show)
+              .map(([id, label]) => {
+                const locked = id === 'curseforge' && !curseforgeEnabled;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    disabled={locked}
+                    title={locked ? t('addons.cfNeedsKey') : undefined}
+                    onClick={() => setSearchSource(id)}
+                    className={`flex-1 rounded-lg px-3 py-1.5 text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-40 ${
+                      searchSource === id ? 'bg-white/[0.08] text-white shadow' : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    {label}
+                    {locked && ' 🔒'}
+                  </button>
+                );
+              })}
           </div>
 
           {selectedSearch.size > 0 && (
@@ -1460,66 +1516,140 @@ export function AddonsManager({
             </div>
           )}
 
-          <p className="text-[11px] text-slate-500">
-            {tr('addons.dragTip', { tab: <strong>{t('addons.installedTabQuoted')}</strong> })}
-          </p>
-
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-            {searchResults.map((item) => {
-              const key = `${item.source}:${item.projectId}`;
-              return (
-                <div
-                  key={key}
-                  draggable
-                  onDragStart={(e) => {
-                    e.dataTransfer.setData(
-                      'application/mc-search-item',
-                      JSON.stringify({ source: item.source, projectId: item.projectId, title: item.title })
-                    );
-                  }}
-                  className="flex items-start gap-3.5 rounded-2xl border border-slate-800 bg-slate-900/60 p-4 transition hover:border-emerald-500/40"
-                >
-                  <input
-                    type="checkbox"
-                    checked={selectedSearch.has(key)}
-                    onChange={(e) => {
-                      const next = new Set(selectedSearch);
-                      if (e.target.checked) next.add(key);
-                      else next.delete(key);
-                      setSelectedSearch(next);
+          <div className="flex flex-col gap-4 lg:flex-row">
+            {/* Danh sách kết quả: mỗi mod một hàng */}
+            <div className="min-w-0 flex-1 overflow-hidden rounded-2xl border border-white/[0.06] bg-slate-900/40">
+              {searching && searchResults.length === 0 && (
+                <div className="flex items-center justify-center gap-2 py-16 text-sm text-slate-400">
+                  <Loader2 className="h-4 w-4 animate-spin" /> {t('addons.searching')}
+                </div>
+              )}
+              {!searching && searchResults.length === 0 && (
+                <div className="py-16 text-center text-sm text-slate-500">{t('addons.noResults')}</div>
+              )}
+              {searchResults.map((item) => {
+                const key = `${item.source}:${item.projectId}`;
+                const picked = selectedSearch.has(key);
+                return (
+                  <div
+                    key={key}
+                    data-testid="search-result-row"
+                    draggable
+                    onDragStart={(e) => {
+                      e.dataTransfer.setData(
+                        'application/mc-search-item',
+                        JSON.stringify({ source: item.source, projectId: item.projectId, title: item.title })
+                      );
                     }}
-                    className="mt-1"
-                  />
-                  {item.iconUrl ? (
-                    <img src={item.iconUrl} alt="" className="h-12 w-12 shrink-0 rounded-xl object-cover" />
-                  ) : (
-                    <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-slate-800 text-slate-400">
-                      <Package className="h-6 w-6" />
+                    className={`group flex items-center gap-4 border-b border-white/[0.05] px-4 py-3.5 transition last:border-b-0 hover:bg-white/[0.03] ${
+                      picked ? 'bg-emerald-500/[0.06]' : ''
+                    }`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={picked}
+                      onChange={(e) => {
+                        const next = new Set(selectedSearch);
+                        if (e.target.checked) next.add(key);
+                        else next.delete(key);
+                        setSelectedSearch(next);
+                      }}
+                      className="h-4 w-4 shrink-0 accent-emerald-500"
+                    />
+                    {item.iconUrl ? (
+                      <img src={item.iconUrl} alt="" loading="lazy" className="h-14 w-14 shrink-0 rounded-xl bg-slate-800 object-cover" />
+                    ) : (
+                      <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-xl bg-slate-800 text-slate-500">
+                        <Package className="h-7 w-7" />
+                      </div>
+                    )}
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2">
+                        <span className="truncate text-[15px] font-bold text-white">{item.title}</span>
+                        <span className="shrink-0 rounded-md bg-white/[0.06] px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-slate-400">
+                          {item.source}
+                        </span>
+                      </div>
+                      <p className="mt-0.5 truncate text-xs text-slate-400">{item.description}</p>
+                      <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-slate-500">
+                        <span className="font-medium text-slate-300">{item.author}</span>
+                        {item.categories.slice(0, 3).map((c) => (
+                          <span key={c} className="rounded bg-white/[0.04] px-1.5 py-0.5 capitalize text-slate-400">
+                            {c}
+                          </span>
+                        ))}
+                      </div>
                     </div>
-                  )}
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="truncate font-semibold text-white">{item.title}</div>
-                      <span className="shrink-0 rounded bg-slate-800 px-1.5 py-0.5 text-[10px] uppercase text-slate-300">
-                        {item.source}
-                      </span>
-                    </div>
-                    <p className="mt-1 line-clamp-2 text-xs text-slate-400">{item.description}</p>
-                    <div className="mt-2.5 flex items-center justify-between text-[11px] text-slate-500">
-                      <span>
-                        {t('addons.byDownloads', { author: item.author, downloads: formatNumber(item.downloads) })}
-                      </span>
-                      <button
-                        onClick={() => handleInstallFromProvider(item)}
-                        className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1 text-xs font-semibold text-white hover:bg-emerald-500"
-                      >
-                        <Download className="h-3.5 w-3.5" /> {t('addons.installBtn')}
-                      </button>
+                    <div className="flex shrink-0 flex-col items-end gap-2">
+                      <div className="flex items-center gap-2 text-[11px] text-slate-400">
+                        <span className="inline-flex items-center gap-1 font-semibold text-slate-200">
+                          <Download className="h-3 w-3" /> {formatNumber(item.downloads)}
+                        </span>
+                        {item.updatedAt && (
+                          <>
+                            <span className="text-slate-600">•</span>
+                            <span>{timeAgo(item.updatedAt, lang)}</span>
+                          </>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        {item.projectUrl && (
+                          <button
+                            type="button"
+                            onClick={() => void ipc('addons:openProjectPage', item.projectUrl).catch(() => {})}
+                            className="inline-flex h-8 items-center gap-1 rounded-lg border border-white/[0.08] bg-white/[0.03] px-2.5 text-xs font-medium text-slate-200 hover:bg-white/[0.08]"
+                          >
+                            <Eye className="h-3.5 w-3.5" /> {t('addons.viewBtn')}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => handleInstallFromProvider(item)}
+                          className="inline-flex h-8 items-center gap-1 rounded-lg bg-emerald-500/15 px-3 text-xs font-semibold text-emerald-300 ring-1 ring-emerald-500/30 hover:bg-emerald-500/25"
+                        >
+                          <Download className="h-3.5 w-3.5" /> {t('addons.installBtn')}
+                        </button>
+                      </div>
                     </div>
                   </div>
+                );
+              })}
+            </div>
+
+            {/* Cột lọc bên phải */}
+            <aside className="w-full shrink-0 space-y-4 lg:w-60">
+              <div>
+                <div className="mb-2 text-xs font-semibold text-slate-300">{t('addons.filterCategory')}</div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {CATEGORIES.map((c) => (
+                    <button
+                      key={c.id}
+                      type="button"
+                      data-testid={`search-cat-${c.id}`}
+                      onClick={() => setSearchCategory(c.id)}
+                      className={`truncate rounded-lg px-2 py-1.5 text-[11px] font-medium transition ${
+                        searchCategory === c.id
+                          ? 'bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-500/40'
+                          : 'bg-white/[0.04] text-slate-300 hover:bg-white/[0.08]'
+                      }`}
+                    >
+                      {t(c.labelKey)}
+                    </button>
+                  ))}
                 </div>
-              );
-            })}
+              </div>
+              <div>
+                <div className="mb-2 text-xs font-semibold text-slate-300">{t('addons.filterFor')}</div>
+                <div className="flex flex-wrap gap-1.5 text-[11px]">
+                  <span className="rounded-lg bg-white/[0.04] px-2 py-1.5 font-medium capitalize text-slate-200">{server.type}</span>
+                  <span className="rounded-lg bg-white/[0.04] px-2 py-1.5 font-medium text-slate-200">{server.mcVersion}</span>
+                </div>
+                <p className="mt-1.5 text-[11px] leading-relaxed text-slate-500">{t('addons.filterForHint')}</p>
+              </div>
+              <p className="text-[11px] leading-relaxed text-slate-500">
+                {tr('addons.dragTip', { tab: <strong>{t('addons.installedTabQuoted')}</strong> })}
+              </p>
+            </aside>
           </div>
         </div>
       )}

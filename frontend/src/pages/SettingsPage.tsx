@@ -529,6 +529,23 @@ export function SettingsPage() {
           </div>
         </div>
 
+        <div className="rounded-xl border border-white/[0.06] bg-slate-950/60 p-4">
+          <div className="flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <div className="text-sm font-semibold text-white">{t('settings.diagTitle')}</div>
+              <p className="mt-0.5 text-xs text-slate-400">{t('settings.diagDesc')}</p>
+            </div>
+            <button
+              type="button"
+              data-testid="export-diagnostics"
+              onClick={() => void ipc('system:exportDiagnostics')}
+              className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-white/[0.08] bg-white/[0.03] px-3 text-xs font-medium text-slate-200 hover:bg-white/[0.07]"
+            >
+              <FolderOpen className="h-3.5 w-3.5" /> {t('settings.diagBtn')}
+            </button>
+          </div>
+        </div>
+
         <div className="space-y-2.5">
           <label className="block text-sm font-medium text-slate-300">{t('settings.cfKey')}</label>
           <div className="flex flex-wrap items-center gap-2">

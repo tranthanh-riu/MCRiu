@@ -1,5 +1,8 @@
-import { ipcMain, dialog, shell, type BrowserWindow } from 'electron';
+import { app, ipcMain, dialog, shell, type BrowserWindow } from 'electron';
+import { buildDiagnosticReport } from '../../backend/src/services/diagnostics.js';
+import { createSshServer, testSshConnection, type SshWizardInput } from '../../backend/src/backends/ssh-service.js';
 import fs from 'node:fs';
+import path from 'node:path';
 import os from 'node:os';
 import { getDataDir } from '../../backend/src/config.js';
 import { getSetting, setSetting } from '../../backend/src/db/store.js';
@@ -235,6 +238,10 @@ export function registerIpcHandlers(getWindow: () => BrowserWindow | null): void
     await shell.openExternal('https://playit.gg/account');
     return { ok: true };
   });
+  handle('playit:openTunnels', async () => {
+    await shell.openExternal('https://playit.gg/account/tunnels');
+    return null;
+  });
   handle('playit:retryVoice', (serverId: unknown) => playitRetryVoice(String(serverId)));
   handle('playit:link', async () => {
     const { url } = playitStartLink();
@@ -254,6 +261,22 @@ export function registerIpcHandlers(getWindow: () => BrowserWindow | null): void
     return null;
   });
   handle('playit:ping', (serverId: unknown) => playitPing(String(serverId)));
+
+  // Báo cáo chẩn đoán (đã che khoá bí mật) để người dùng gửi khi gặp lỗi
+  handle('system:exportDiagnostics', async () => {
+    const report = await buildDiagnosticReport({ appVersion: app.getVersion() });
+    const stamp = new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-');
+    const win = getWindow();
+    const saveRes = await dialog.showSaveDialog(win || (undefined as unknown as BrowserWindow), {
+      title: 'Lưu báo cáo chẩn đoán',
+      defaultPath: path.join(app.getPath('desktop'), `MCRiu-chan-doan-${stamp}.txt`),
+      filters: [{ name: 'Text', extensions: ['txt'] }],
+    });
+    if (saveRes.canceled || !saveRes.filePath) return { canceled: true };
+    fs.writeFileSync(saveRes.filePath, report, 'utf8');
+    shell.showItemInFolder(saveRes.filePath);
+    return { canceled: false, savedPath: saveRes.filePath };
+  });
 
   handle('system:openDataDir', async () => {
     await shell.openPath(getDataDir());
@@ -295,6 +318,16 @@ export function registerIpcHandlers(getWindow: () => BrowserWindow | null): void
     console: 'https://console.curseforge.com/',
     docs: 'https://docs.curseforge.com/rest-api/',
   };
+
+  // Mở trang mod/plugin trên trình duyệt (chỉ các trang kho mod đã biết)
+  handle('addons:openProjectPage', async (url: unknown) => {
+    const u = String(url || '');
+    if (!/^https:\/\/(modrinth\.com|hangar\.papermc\.io|www\.curseforge\.com)\//.test(u)) {
+      throw new Error('Liên kết không được phép mở.');
+    }
+    await shell.openExternal(u);
+    return { url: u };
+  });
 
   handle('system:curseforge:openLink', async (target: unknown) => {
     const key = String(target || '');
@@ -671,6 +704,29 @@ export function registerIpcHandlers(getWindow: () => BrowserWindow | null): void
     listPterodactylServers(String(panelUrl || ''), String(apiKey || ''))
   );
   handle('remote:test', (input: unknown) => testRemoteConnection(input as RemoteConnectInput));
+  // VPS qua SSH
+  handle('remote:sshTest', (input: unknown) => testSshConnection(input as SshWizardInput));
+  handle('remote:sshCreate', async (input: unknown) => {
+    const win = getWindow();
+    return createSshServer(input as SshWizardInput, (msg) => {
+      if (win && !win.isDestroyed()) win.webContents.send('remote:sshProgress', msg);
+    });
+  });
+  handle('remote:pickSshKey', async () => {
+    const win = getWindow();
+    const res = await dialog.showOpenDialog(win || (undefined as unknown as BrowserWindow), {
+      title: 'Chọn file khoá SSH (private key)',
+      properties: ['openFile', 'showHiddenFiles'],
+      defaultPath: path.join(os.homedir(), '.ssh'),
+    });
+    if (res.canceled || !res.filePaths[0]) return { canceled: true };
+    const file = res.filePaths[0];
+    const st = fs.statSync(file);
+    if (st.size > 64 * 1024) throw new Error('File quá lớn, không giống khoá SSH.');
+    const text = fs.readFileSync(file, 'utf8');
+    if (!/PRIVATE KEY|PuTTY-User-Key-File/.test(text)) throw new Error('File này không phải khoá SSH riêng (private key).');
+    return { canceled: false, fileName: path.basename(file), key: text };
+  });
   handle('remote:scan', (input: unknown) => scanRemoteServer(input as RemoteConnectInput));
   handle('remote:create', (input: unknown) => createRemoteServer(input as RemoteConnectInput));
   handle('remote:secretFlags', (serverId: unknown) => getServerSecretFlags(String(serverId)));

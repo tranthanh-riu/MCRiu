@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Check,
   ChevronDown,
+  ChevronUp,
   Copy,
   ExternalLink,
   Eye,
@@ -21,6 +22,7 @@ import { ipc } from '../api/client';
 import { useI18n, useT } from '../i18n';
 import { useConfirm } from './ConfirmDialog';
 import { DiagnoseJoinModal, InviteModal } from './JoinToolsModals';
+import { FriendAddressChip } from './FriendAddressChip';
 
 type AddressKind = 'lan' | 'radmin' | 'hamachi' | 'zerotier' | 'tailscale';
 interface LocalAddress {
@@ -93,6 +95,8 @@ interface PlayitStatus {
     problem: 'verify-email' | 'premium' | 'error' | null;
   } | null;
   error: string | null;
+  agentLog?: string[];
+  problem?: 'limit' | 'verify-email' | null;
 }
 
 const btnPrimary =
@@ -126,12 +130,15 @@ function PlayitRow({
   }, [serverId, onEnabledChange]);
 
   // Đang chờ liên kết / chờ địa chỉ thì hỏi dày, còn lại thưa
-  const waiting = st?.claim?.state === 'waiting' || !!st?.tunnel?.pending || (st?.enabled && st.linked && !st.tunnel);
+  // playit chỉ chạy khi server bật: server tắt mà chưa có địa chỉ thì chờ người dùng bật server, không hỏi dày
+  const needServerOn = !!st?.enabled && !!st.linked && !st.serverRunning && !(st.tunnel && !st.tunnel.pending);
+  const claimWaiting = st?.claim?.state === 'waiting';
+  const tunnelWaiting = !needServerOn && (!!st?.tunnel?.pending || (!!st?.enabled && !!st?.linked && !st?.tunnel));
   useEffect(() => {
     void refresh();
-    const id = setInterval(refresh, waiting ? 2000 : 10000);
+    const id = setInterval(refresh, claimWaiting ? 2000 : tunnelWaiting ? 5000 : 10000);
     return () => clearInterval(id);
-  }, [refresh, waiting]);
+  }, [refresh, claimWaiting, tunnelWaiting]);
 
   const address = st?.tunnel && !st.tunnel.pending ? st.tunnel.address : null;
   const measure = useCallback(async () => {
@@ -145,6 +152,20 @@ function PlayitRow({
   useEffect(() => {
     if (address) void measure();
   }, [address, measure]);
+
+  // Server bật mà chờ địa chỉ quá 30 giây: hiện chẩn đoán (playit.exe có chạy không, log cuối, nút thử lại)
+  const stuck = !!st?.enabled && !!st.linked && !!st.serverRunning && !address;
+  const [stuckSince, setStuckSince] = useState<number | null>(null);
+  const [, setTick] = useState(0);
+  useEffect(() => {
+    setStuckSince((prev) => (stuck ? prev ?? Date.now() : null));
+  }, [stuck]);
+  useEffect(() => {
+    if (!stuck) return;
+    const id = setTimeout(() => setTick((n) => n + 1), 31_000);
+    return () => clearTimeout(id);
+  }, [stuck]);
+  const showDiag = stuckSince !== null && Date.now() - stuckSince > 30_000;
 
   const run = async (fn: () => Promise<unknown>) => {
     setBusy(true);
@@ -208,6 +229,10 @@ function PlayitRow({
       <>
         {address ? (
           <CopyAddress value={address} testId="playit-address" />
+        ) : needServerOn ? (
+          <span className="text-xs text-amber-300/90" data-testid="playit-need-server">
+            {t('playit.needServerOn')}
+          </span>
         ) : (
           <span className="inline-flex items-center gap-1.5 text-xs text-slate-400">
             <Loader2 className="h-3.5 w-3.5 animate-spin" /> {t('playit.preparing')}
@@ -320,6 +345,51 @@ function PlayitRow({
             </div>
           )}
           {(st.error || err) && <p className="text-rose-400">{err ?? st.error}</p>}
+          {st.problem && !address && (
+            <div className="flex flex-wrap gap-2" data-testid="playit-problem">
+              <button
+                type="button"
+                className={btnGhost}
+                onClick={() => run(() => ipc(st.problem === 'limit' ? 'playit:openTunnels' : 'playit:openAccount'))}
+              >
+                <ExternalLink className="h-3.5 w-3.5" /> {st.problem === 'limit' ? t('playit.openTunnels') : t('voice.openPlayit')}
+              </button>
+              <button
+                type="button"
+                className={btnGhost}
+                disabled={busy}
+                onClick={() => run(() => ipc('playit:setEnabled', serverId, true))}
+              >
+                {t('playit.retryTunnel')}
+              </button>
+            </div>
+          )}
+          {showDiag && !st.problem && (
+            <div className="mt-1 rounded-lg border border-amber-500/20 bg-amber-500/[0.05] px-2.5 py-2" data-testid="playit-diag">
+              <p className="text-amber-300/90">{t('playit.slowTitle')}</p>
+              <p className="text-slate-400">
+                {st.agentRunning ? t('playit.agentRunningYes') : t('playit.agentRunningNo')}
+              </p>
+              {st.agentLog && st.agentLog.length > 0 && (
+                <pre className="mt-1 max-h-24 overflow-auto whitespace-pre-wrap break-all rounded bg-black/30 p-1.5 font-mono text-[10px] text-slate-400">
+                  {st.agentLog.join('\n')}
+                </pre>
+              )}
+              <p className="mt-1 text-slate-500">{t('playit.slowHint')}</p>
+              <button
+                type="button"
+                className={`${btnGhost} mt-1`}
+                disabled={busy}
+                onClick={() => run(() => ipc('playit:setEnabled', serverId, true))}
+                data-testid="playit-retry"
+              >
+                {t('playit.retryTunnel')}
+              </button>{' '}
+              <button type="button" className={`${btnGhost} mt-1`} onClick={() => void ipc('system:exportDiagnostics')}>
+                {t('settings.diagBtn')}
+              </button>
+            </div>
+          )}
         </div>
       )}
       {st?.linked && (
@@ -399,6 +469,13 @@ export function JoinInfoCard({
   };
 
   const isIpRevealed = Boolean(publicIp && revealPublic);
+  // Thu gọn khung "Cách vào server" (nhớ giữa các lần mở) để các tab Mod / Console ở gần hơn
+  const [collapsed, setCollapsed] = useState(() => localStorage.getItem('mcriu.joinCollapsed') === '1');
+  const toggleCollapsed = () =>
+    setCollapsed((c) => {
+      localStorage.setItem('mcriu.joinCollapsed', c ? '0' : '1');
+      return !c;
+    });
 
   return (
     <div className="surface p-5" data-testid="join-info-card">
@@ -428,8 +505,20 @@ export function JoinInfoCard({
             <HelpCircle className="h-3.5 w-3.5" />
             {t('diag.btn')}
           </button>
+          <button
+            type="button"
+            data-testid="join-collapse-btn"
+            onClick={toggleCollapsed}
+            title={collapsed ? t('join.expand') : t('join.collapse')}
+            className="inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-xl px-2 text-xs font-medium text-slate-400 hover:bg-white/[0.05] hover:text-slate-200"
+          >
+            {collapsed ? <ChevronDown className="h-4 w-4" /> : <ChevronUp className="h-4 w-4" />}
+            {collapsed ? t('join.expand') : t('join.collapse')}
+          </button>
         </div>
       </div>
+      {collapsed && <FriendAddressChip serverId={serverId} running compact />}
+      <div className={collapsed ? 'hidden' : ''} data-testid="join-body">
 
       <Row icon={<Monitor className="h-4 w-4" />} title={t('join.thisPc')} desc={t('join.thisPcDesc')}>
         <CopyAddress value={fmt('localhost')} testId="join-localhost" />
@@ -600,6 +689,7 @@ export function JoinInfoCard({
           <p className="text-slate-500">{tr('join.firewall', { allow: <span className="text-slate-200">Allow</span> })}</p>
         </div>
       )}
+      </div>
       {showInvite && <InviteModal serverId={serverId} onClose={() => setShowInvite(false)} />}
       {showDiagnose && (
         <DiagnoseJoinModal

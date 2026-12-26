@@ -29,6 +29,7 @@ export interface McApiBridge {
   invokeRaw: <T = unknown>(channel: string, ...args: unknown[]) => Promise<IpcEnvelope<T>>;
   onServerEvent: (cb: (payload: { serverId: string; event: unknown }) => void) => () => void;
   onImportProgress: (cb: (payload: { percent: number; message: string }) => void) => () => void;
+  onSshProgress: (cb: (message: string) => void) => () => void;
   onFileUploadProgress: (
     cb: (payload: { serverId: string; percent: number; currentFile: string; copiedFiles: number; totalFiles: number }) => void
   ) => () => void;
@@ -74,6 +75,15 @@ const api: McApiBridge = {
     };
   },
 
+  onSshProgress: (cb) => {
+    const listener = (_event: Electron.IpcRendererEvent, message: string) => {
+      cb(String(message));
+    };
+    ipcRenderer.on('remote:sshProgress', listener);
+    return () => {
+      ipcRenderer.removeListener('remote:sshProgress', listener);
+    };
+  },
   onImportProgress: (cb) => {
     const listener = (_event: Electron.IpcRendererEvent, payload: { percent: number; message: string }) => {
       cb(payload);
