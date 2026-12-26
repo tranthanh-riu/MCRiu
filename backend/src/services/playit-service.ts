@@ -19,6 +19,12 @@ import { getServer, getServerDir, getServerRow, listServers, onAnyServerEvent } 
 import { detectVoiceChat, readVoiceHost, writeVoiceHost } from './voice-chat.js';
 
 const API_BASE = 'https://api.playit.gg';
+/**
+ * Phiên bản playit.exe đóng gói kèm app (phải khớp scripts/fetch-playit.mjs).
+ * Khai đúng định dạng của agent chính thức ("playit X.Y.Z"): playit.gg dùng nó để kiểm tra phiên bản agent,
+ * khai "MCRiu 1.0.0" như trước bị coi là agent quá cũ (AgentVersionTooOld).
+ */
+export const PLAYIT_AGENT_VERSION = 'playit 2.1.1';
 const CLAIM_TIMEOUT_MS = 10 * 60_000;
 export const OWNED_MARKER = '.mcpanel-owned';
 
@@ -172,7 +178,7 @@ async function runClaim(c: ClaimState): Promise<void> {
     }
     let setup: string;
     try {
-      setup = await api<string>('/claim/setup', { code: c.code, agent_type: 'self-managed', version: 'MCRiu 1.0.0' });
+      setup = await api<string>('/claim/setup', { code: c.code, agent_type: 'self-managed', version: PLAYIT_AGENT_VERSION });
     } catch (err) {
       if (err instanceof PlayitApiError && err.kind === 'fail' && /Expired/i.test(err.message)) {
         c.state = 'expired';
@@ -454,6 +460,38 @@ async function getRunData(secret: string, maxAgeMs = 4000): Promise<AgentRunData
   return data;
 }
 
+/**
+ * Tạo đường hầm. Agent mới liên kết mà playit.exe chưa kết nối lần nào thì playit chưa biết phiên bản agent
+ * và trả "AgentVersionTooOld". Khi đó chạy tạm playit.exe để nó kết nối và báo phiên bản, rồi thử lại.
+ */
+async function createTunnel(body: Record<string, unknown>, secret: string): Promise<{ id: string }> {
+  try {
+    return await api<{ id: string }>('/tunnels/create', body, secret);
+  } catch (err) {
+    if (!(err instanceof PlayitApiError && /AgentVersionTooOld/i.test(err.message))) throw err;
+  }
+  warmupCount++;
+  try {
+    if (!child) startProcess();
+    const deadline = Date.now() + 60_000;
+    while (Date.now() < deadline) {
+      await sleep(3000);
+      try {
+        return await api<{ id: string }>('/tunnels/create', body, secret);
+      } catch (err) {
+        if (!(err instanceof PlayitApiError && /AgentVersionTooOld/i.test(err.message))) throw err;
+      }
+    }
+    throw new PlayitApiError(
+      'fail',
+      'playit chưa kết nối được để xác nhận phiên bản (AgentVersionTooOld). Kiểm tra mạng hoặc tường lửa rồi bấm Thử lại.'
+    );
+  } finally {
+    warmupCount--;
+    syncProcess();
+  }
+}
+
 async function ensureTunnel(serverId: string): Promise<void> {
   const secret = readSecret();
   if (!secret) return;
@@ -478,9 +516,7 @@ async function ensureTunnel(serverId: string): Promise<void> {
     }
 
     const name = `MCRiu - ${String((server as { name?: string }).name || serverId)}`.slice(0, 60);
-    const created = await api<{ id: string }>(
-      '/tunnels/create',
-      {
+    const created = await createTunnel({
         name,
         tunnel_type: 'minecraft-java',
         port_type: 'tcp',
@@ -490,9 +526,7 @@ async function ensureTunnel(serverId: string): Promise<void> {
         alloc: null,
         firewall_id: null,
         proxy_protocol: null,
-      },
-      secret,
-    );
+      }, secret);
     recentlyCreated.set(created.id, Date.now());
     const latestPrefs = readPrefs();
     latestPrefs[serverId] = { ...(latestPrefs[serverId] ?? pref), enabled: true, tunnelId: created.id, localPort: port };
@@ -549,9 +583,7 @@ async function ensureVoiceTunnel(serverId: string, run: AgentRunData, secret: st
   const row = getServerRow(serverId);
   const name = `MCRiu - ${String(row?.name || serverId).slice(0, 44)} (voice)`;
   try {
-    const created = await api<{ id: string }>(
-      '/tunnels/create',
-      {
+    const created = await createTunnel({
         name,
         tunnel_type: null,
         // playit bắt buộc mô tả phần mềm cho đường hầm UDP tự chọn
@@ -563,9 +595,7 @@ async function ensureVoiceTunnel(serverId: string, run: AgentRunData, secret: st
         alloc: null,
         firewall_id: null,
         proxy_protocol: null,
-      },
-      secret,
-    );
+      }, secret);
     recentlyCreated.set(created.id, Date.now());
     const p = readPrefs();
     p[serverId] = { ...(p[serverId] ?? pref), voiceTunnelId: created.id, voiceLocalPort: info.port };
@@ -616,6 +646,8 @@ function clearVoiceHost(serverId: string): void {
 let child: ChildProcess | null = null;
 let childLog: string[] = [];
 let stoppingChild = false;
+/** Số lượt đang cần chạy tạm playit.exe để agent báo phiên bản (xem createTunnel) */
+let warmupCount = 0;
 
 function pushLog(chunk: Buffer): void {
   for (const line of chunk.toString('utf8').split(/\r?\n/)) {
@@ -631,7 +663,7 @@ function isServerOn(serverId: string): boolean {
 
 function wantProcess(): boolean {
   if (!readSecret()) return false;
-  return enabledServerIds().some(isServerOn);
+  return warmupCount > 0 || enabledServerIds().some(isServerOn);
 }
 
 /** Bật/tắt playit.exe cho khớp: chạy khi có ít nhất một server đang bật "mở cho bạn bè" và đang chạy */

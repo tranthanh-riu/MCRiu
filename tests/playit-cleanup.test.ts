@@ -452,3 +452,64 @@ test('playit: cleanupOrphanTunnels đọc lại prefs ngay trước khi xoá t�
     env.cleanup();
   }
 });
+
+test('playit: AgentVersionTooOld → chạy tạm playit.exe để agent báo phiên bản rồi tạo lại đường hầm', async () => {
+  const env = setupEnv();
+  const origFetch = globalThis.fetch;
+  try {
+    const store = readStore();
+    store.servers = [
+      {
+        id: 'srv-fresh',
+        name: 'Fresh',
+        type: 'paper',
+        mcVersion: '1.21.4',
+        loaderVersion: null,
+        jarFile: 'server.jar',
+        minRamMb: 512,
+        maxRamMb: 1024,
+        port: 25565,
+        javaPath: null,
+        jvmArgs: '',
+        autoRestart: false,
+        eulaAccepted: true,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      },
+    ];
+    writeStore(store);
+
+    let createCalls = 0;
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith('/agents/rundata')) {
+        return makeJsonResponse({
+          status: 'success',
+          data: { agent_id: 'agent-1', agent_type: 'self-managed', account_status: 'ready', tunnels: [], pending: [], account_features: {} },
+        });
+      }
+      if (url.endsWith('/tunnels/create')) {
+        createCalls++;
+        if (createCalls === 1) return makeJsonResponse({ status: 'fail', data: 'AgentVersionTooOld' });
+        return makeJsonResponse({ status: 'success', data: { id: 'tun-after-warmup' } });
+      }
+      return makeJsonResponse({ status: 'success', data: null });
+    }) as typeof fetch;
+
+    await setEnabled('srv-fresh', true);
+    assert.equal(createCalls, 2);
+    const prefs = JSON.parse(getSetting('playit.servers', '{}'));
+    assert.equal(prefs['srv-fresh'].tunnelId, 'tun-after-warmup');
+  } finally {
+    globalThis.fetch = origFetch;
+    env.cleanup();
+  }
+});
+
+test('playit: phiên bản khai khi liên kết khớp bản playit.exe đóng gói (scripts/fetch-playit.mjs)', async () => {
+  const { PLAYIT_AGENT_VERSION } = await import('../backend/src/services/playit-service.js');
+  const script = fs.readFileSync(path.join(process.cwd(), 'scripts', 'fetch-playit.mjs'), 'utf8');
+  const bundled = /releases\/download\/v(\d+\.\d+\.\d+)\//.exec(script)?.[1];
+  assert.ok(bundled, 'không đọc được phiên bản trong fetch-playit.mjs');
+  assert.equal(PLAYIT_AGENT_VERSION, `playit ${bundled}`);
+});
